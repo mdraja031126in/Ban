@@ -119,7 +119,7 @@ jobs:
             --stacktrace || true
 
       - name: Build Release APK (If Signing Secrets Configured)
-        if: env.KEYSTORE_BASE64 != "" && env.STORE_PASSWORD != "" && env.KEY_PASSWORD != ""
+        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
