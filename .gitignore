@@ -1,0 +1,15 @@
+# Gradle & build outputs
+/build
+app/build/
+.gradle/
+.kotlin/
+.cxx/
+
+# Local environment & machine-specific config
+local.properties
+.env
+
+# IDE & temporary captures
+*.iml
+.idea/
+captures/

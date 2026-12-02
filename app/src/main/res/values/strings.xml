@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">IN3D Ultimate</string>
+    <string name="live_voice_start">Live Voice</string>
+    <string name="live_voice_stop">Stop Voice</string>
+    <string name="live_voice_panel_title">Gemini Live Voice</string>
+    <string name="live_voice_mic_permission_required">Microphone permission is required for Live Voice control.</string>
+    <string name="live_voice_clear_logs">Clear</string>
+</resources>

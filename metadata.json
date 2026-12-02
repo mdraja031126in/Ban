@@ -1,0 +1,6 @@
+{
+  "name": "IN3D Ultimate",
+  "description": "Modular 3D Modeling, Sculpting, Node Shaders, FK/IK Rigging, Animation, Physics, PBR Rendering & AI Studio for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
