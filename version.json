@@ -1,13 +1,13 @@
 {
   "package_name": "com.aistudio.in3dstudio.qpvlw",
-  "version_name": "1.0",
-  "version_code": 1,
+  "version_name": "2.1",
+  "version_code": 3,
   "apk_url": "https://github.com/mdraja031126/IN3D-Ultimate/releases/latest/download/IN3D-Ultimate-APK.apk",
   "apk_sha256": "",
-  "release_date": "2026-11-24",
+  "release_date": "2026-12-05",
   "update_title": "NEW UPDATE AVAILABLE!",
   "update_description": "Upgrade to the latest IN3D Ultimate release with Pro 3D Camera, Geometry Engine & Auto-Update fixes.",
   "release_notes": "New Features:\n- Foundational 3D Mesh Geometry Core (Cube, Sphere, Cylinder + Parametric Preview)\n- Pro 3D Camera System & Composition Guides\n\nBug Fixes:\n- Fixed FileProvider URI path & Android 8+ APK Installer permission handling\n- Added GitHub Releases fallback & manual Update Center feedback",
   "mandatory_update": false,
-  "file_size_mb": 24.5
+  "file_size_mb": 30.8
 }
