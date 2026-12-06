@@ -1918,7 +1918,11 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
 
   fun duplicateSelectedObject() {
     val obj = selectedObject ?: return
-    pushUndoSnapshot()
+    duplicateObject(obj)
+  }
+
+  fun duplicateObject(obj: SceneObject) {
+    pushUndoSnapshot("Duplicate ${obj.name}")
     val copyObj = obj.copy(
       id = nextUniqueId("dup"),
       name = "${obj.name}.Copy",
@@ -1932,6 +1936,72 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
     _objects.value = _objects.value + copyObj
     selectObject(copyObj)
     showStatus("Duplicated ${obj.name}")
+  }
+
+  fun toggleObjectLock(obj: SceneObject) {
+    pushUndoSnapshot(if (obj.isLocked) "Unlock ${obj.name}" else "Lock ${obj.name}")
+    obj.isLocked = !obj.isLocked
+    _objects.value = _objects.value.toList()
+    bumpViewport()
+    showStatus("${obj.name} ${if (obj.isLocked) "locked" else "unlocked"}")
+  }
+
+  fun renameObject(obj: SceneObject, newName: String) {
+    val clean = newName.trim()
+    if (clean.isEmpty() || clean == obj.name) return
+    pushUndoSnapshot("Rename ${obj.name}")
+    obj.name = clean
+    _objects.value = _objects.value.toList()
+    bumpViewport()
+    showStatus("Renamed layer to $clean")
+  }
+
+  fun reorderObject(obj: SceneObject, delta: Int) {
+    val list = _objects.value.toMutableList()
+    val idx = list.indexOfFirst { it.id == obj.id }
+    if (idx < 0) return
+    val targetIdx = (idx + delta).coerceIn(0, list.lastIndex)
+    if (targetIdx == idx) return
+    pushUndoSnapshot("Reorder ${obj.name}")
+    val item = list.removeAt(idx)
+    list.add(targetIdx, item)
+    _objects.value = list
+    bumpViewport()
+  }
+
+  fun groupObjectUnderSelected(obj: SceneObject) {
+    val parent = _objects.value.firstOrNull { it.id == _selectedObjectId.value }
+    if (parent != null && parent.id != obj.id && parent.parentId != obj.id) {
+      pushUndoSnapshot("Group ${obj.name} under ${parent.name}")
+      obj.parentId = parent.id
+      _objects.value = _objects.value.toList()
+      bumpViewport()
+      showStatus("Grouped ${obj.name} under ${parent.name}")
+      return
+    }
+    // Fallback: group current object under the first distinct mesh/object in scene
+    val fallbackParent = _objects.value.firstOrNull { it.id != obj.id && it.parentId != obj.id } ?: return
+    pushUndoSnapshot("Group ${obj.name} under ${fallbackParent.name}")
+    obj.parentId = fallbackParent.id
+    _objects.value = _objects.value.toList()
+    bumpViewport()
+    showStatus("Grouped ${obj.name} under ${fallbackParent.name}")
+  }
+
+  fun ungroupObject(obj: SceneObject) {
+    val hasChildren = _objects.value.any { it.parentId == obj.id }
+    if (obj.parentId == null && !hasChildren) return
+    pushUndoSnapshot("Ungroup ${obj.name}")
+    if (obj.parentId != null) {
+      obj.parentId = null
+    } else {
+      for (child in _objects.value) {
+        if (child.parentId == obj.id) child.parentId = null
+      }
+    }
+    _objects.value = _objects.value.toList()
+    bumpViewport()
+    showStatus("Ungrouped ${obj.name}")
   }
 
   fun joinSelectedWithNext() {
@@ -2029,6 +2099,10 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
 
   fun updateTransformLive(pos: Vec3, rot: Vec3, scale: Vec3) {
     val obj = selectedObject ?: return
+    if (obj.isLocked) {
+      showStatus("${obj.name} is locked")
+      return
+    }
     val clampedScale = Vec3(
       scale.x.coerceIn(0.05f, 50f),
       scale.y.coerceIn(0.05f, 50f),

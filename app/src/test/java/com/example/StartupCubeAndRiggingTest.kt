@@ -534,4 +534,39 @@ class StartupCubeAndRiggingTest {
     out.put(binBytes)
     return out.array()
   }
+
+  @Test
+  fun layerControlsLockRenameReorderDuplicateAndGroupWorkOnSceneData() {
+    val vm = StudioViewModel()
+    val cube = vm.selectedObject!!
+    val origPos = cube.transform.position
+
+    // Rename
+    vm.renameObject(cube, "Hero_Base")
+    assertEquals("Hero_Base", vm.objects.value.first { it.id == cube.id }.name)
+
+    // Lock blocks transforms, Unlock restores transform ability
+    vm.toggleObjectLock(cube)
+    assertTrue(vm.objects.value.first { it.id == cube.id }.isLocked)
+    vm.updateTransformLive(Vec3(5f, 5f, 5f), cube.transform.rotation, cube.transform.scale)
+    assertEquals(origPos.x, vm.objects.value.first { it.id == cube.id }.transform.position.x, 1e-4f)
+    vm.toggleObjectLock(cube)
+    assertFalse(vm.objects.value.first { it.id == cube.id }.isLocked)
+
+    // Duplicate + Group + Ungroup + Reorder
+    vm.duplicateObject(cube)
+    assertEquals(3, vm.objects.value.size)
+    val dup = vm.selectedObject!!
+    assertNotEquals(cube.id, dup.id)
+
+    vm.selectObject(cube)
+    vm.groupObjectUnderSelected(dup)
+    assertEquals(cube.id, dup.parentId)
+
+    vm.reorderObject(dup, -1)
+    assertEquals(1, vm.objects.value.indexOfFirst { it.id == dup.id })
+
+    vm.ungroupObject(dup)
+    assertEquals(null, dup.parentId)
+  }
 }

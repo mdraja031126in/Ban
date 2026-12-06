@@ -1256,6 +1256,12 @@ fun StudioScreen(
                   onSubdivideSmooth = { viewModel.subdivide(smooth = true) },
                   onUpdateLight = viewModel::updateSceneLight,
                   onOpenEnvironmentStudio = onOpenEnvironmentStudio,
+                  onToggleObjectLock = { viewModel.toggleObjectLock(it) },
+                  onRenameObject = { obj, name -> viewModel.renameObject(obj, name) },
+                  onDuplicateObject = { viewModel.duplicateObject(it) },
+                  onReorderObject = { obj, delta -> viewModel.reorderObject(obj, delta) },
+                  onGroupObject = { viewModel.groupObjectUnderSelected(it) },
+                  onUngroupObject = { viewModel.ungroupObject(it) },
                   modifier = Modifier
                     .width(264.dp)
                     .border(1.dp, palette.border)
@@ -1339,6 +1345,12 @@ fun StudioScreen(
                 onSubdivideSmooth = { viewModel.subdivide(smooth = true) },
                 onUpdateLight = viewModel::updateSceneLight,
                 onOpenEnvironmentStudio = onOpenEnvironmentStudio,
+                onToggleObjectLock = { viewModel.toggleObjectLock(it) },
+                onRenameObject = { obj, name -> viewModel.renameObject(obj, name) },
+                onDuplicateObject = { viewModel.duplicateObject(it) },
+                onReorderObject = { obj, delta -> viewModel.reorderObject(obj, delta) },
+                onGroupObject = { viewModel.groupObjectUnderSelected(it) },
+                onUngroupObject = { viewModel.ungroupObject(it) },
                 modifier = Modifier.width(284.dp)
               )
             }

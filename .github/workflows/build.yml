@@ -26,7 +26,11 @@ jobs:
         with:
           java-version: "21"
           distribution: "temurin"
-          cache: "gradle"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Prepare Android SDK Licenses & Components
         shell: bash
@@ -51,7 +55,7 @@ jobs:
           if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
             set +e
             yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
-            yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36" "build-tools;36.0.0" "platform-tools" || true
+            yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36.1" "platforms;android-36" "build-tools;36.0.0" "platform-tools" || true
             set -e
           fi
 
@@ -88,7 +92,7 @@ jobs:
             -Dorg.gradle.parallel=false \
             -Dkotlin.compiler.execution.strategy=daemon \
             --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
             -Dksp.useKSP2=true \
             --stacktrace
 
@@ -99,6 +103,12 @@ jobs:
           test -s "$APK"
           ls -lh "$APK"
           cp "$APK" ./IN3D_ULTIMATE.apk
+          {
+            echo "### IN3D Ultimate APK Built Successfully"
+            echo "- File: \`app-debug.apk\` (\`IN3D-Ultimate-APK\` artifact)"
+            echo "- Size: $(ls -lh "$APK" | awk '{print $5}')"
+            echo "- SHA256: \`$(sha256sum "$APK" | awk '{print $1}')\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -107,41 +117,33 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Run Unit Tests (Optional Verification)
-        continue-on-error: true
-        shell: bash
-        run: |
-          ./gradlew :app:testDebugUnitTest \
-            --no-daemon \
-            --no-configuration-cache \
-            -Dorg.gradle.parallel=false \
-            -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
-            --stacktrace || true
-
       - name: Build Release APK (If Signing Secrets Configured)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         shell: bash
         run: |
-          printf "%s" "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-          ./gradlew :app:assembleRelease \
-            --no-daemon \
-            --no-configuration-cache \
-            -Dorg.gradle.parallel=false \
-            -Dkotlin.compiler.execution.strategy=daemon \
-            --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
-            -Dksp.useKSP2=true \
-            --stacktrace
-          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-          test -s "$RELEASE_APK"
-          ls -lh "$RELEASE_APK"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf "%s" "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            ./gradlew :app:assembleRelease \
+              --no-daemon \
+              --no-configuration-cache \
+              -Dorg.gradle.parallel=false \
+              -Dkotlin.compiler.execution.strategy=daemon \
+              --max-workers=2 \
+              -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+              -Dksp.useKSP2=true \
+              --stacktrace
+            RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+            test -s "$RELEASE_APK"
+            ls -lh "$RELEASE_APK"
+          else
+            echo "Skipping Release APK build (signing secrets not set; Debug APK built & uploaded)."
+          fi
 
       - name: Upload Release APK Artifact
-        if: hashFiles("app/build/outputs/apk/release/app-release.apk") != ""
+        if: ${{ hashFiles('app/build/outputs/apk/release/app-release.apk') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: IN3D-Ultimate-Release-APK
@@ -149,9 +151,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish GitHub Release (On Tag Push)
-        if: startsWith(github.ref, "refs/tags/")
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: false
           files: |
             app/build/outputs/apk/debug/app-debug.apk
             IN3D_ULTIMATE.apk

@@ -97,6 +97,12 @@ fun PropertiesPanel(
   onSubdivideSmooth: () -> Unit = {},
   onUpdateLight: (String, (SceneObject, Light3D) -> SceneObject) -> Unit = { _, _ -> },
   onOpenEnvironmentStudio: () -> Unit = {},
+  onToggleObjectLock: (SceneObject) -> Unit = {},
+  onRenameObject: (SceneObject, String) -> Unit = { _, _ -> },
+  onDuplicateObject: (SceneObject) -> Unit = {},
+  onReorderObject: (SceneObject, Int) -> Unit = { _, _ -> },
+  onGroupObject: (SceneObject) -> Unit = {},
+  onUngroupObject: (SceneObject) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val palette = LocalStudioPalette.current
@@ -104,6 +110,8 @@ fun PropertiesPanel(
   var showAddModMenu by remember { mutableStateOf(false) }
   var showRenameArmatureDialog by remember { mutableStateOf(false) }
   var renameArmatureText by remember { mutableStateOf("") }
+  var renameObjectTarget by remember { mutableStateOf<SceneObject?>(null) }
+  var renameObjectText by remember { mutableStateOf("") }
 
   Column(
     modifier = modifier
@@ -1028,25 +1036,70 @@ fun PropertiesPanel(
             }
 
             Spacer(Modifier.height(10.dp))
-            Text("Scene Collection", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text("Scene Collection (${allObjects.size})", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+              if (selectedObject != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                  IconButton(
+                    onClick = { onReorderObject(selectedObject, -1) },
+                    modifier = Modifier.size(26.dp).testTag("btn_layer_move_up")
+                  ) {
+                    Icon(Icons.Default.KeyboardArrowUp, "Move Layer Up", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                  }
+                  IconButton(
+                    onClick = { onReorderObject(selectedObject, 1) },
+                    modifier = Modifier.size(26.dp).testTag("btn_layer_move_down")
+                  ) {
+                    Icon(Icons.Default.KeyboardArrowDown, "Move Layer Down", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                  }
+                  IconButton(
+                    onClick = { onDuplicateObject(selectedObject) },
+                    modifier = Modifier.size(26.dp).testTag("btn_layer_duplicate")
+                  ) {
+                    Icon(Icons.Default.ContentCopy, "Duplicate Layer", tint = palette.secondaryAccent, modifier = Modifier.size(14.dp))
+                  }
+                  val isGrouped = selectedObject.parentId != null || allObjects.any { it.parentId == selectedObject.id }
+                  IconButton(
+                    onClick = {
+                      if (isGrouped) onUngroupObject(selectedObject) else onGroupObject(selectedObject)
+                    },
+                    modifier = Modifier.size(26.dp).testTag("btn_layer_group_toggle")
+                  ) {
+                    Icon(
+                      if (isGrouped) Icons.Default.LinkOff else Icons.Default.CreateNewFolder,
+                      if (isGrouped) "Ungroup Layer" else "Group Layer",
+                      tint = if (isGrouped) palette.warning else palette.accent,
+                      modifier = Modifier.size(15.dp)
+                    )
+                  }
+                }
+              }
+            }
             Spacer(Modifier.height(6.dp))
           }
 
           items(allObjects, key = { it.id }) { obj ->
             val isSelected = (obj.id == selectedObject?.id)
+            val isChildLayer = obj.parentId != null
             Row(
               modifier = Modifier
                 .fillMaxWidth()
+                .padding(start = if (isChildLayer) 14.dp else 0.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(if (isSelected) palette.cardBg else Color.Transparent)
                 .clickable { onSelectObject(obj) }
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .testTag("layer_item_${obj.id}"),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.weight(1f)
               ) {
                 val icon = when (obj.type) {
@@ -1055,21 +1108,43 @@ fun PropertiesPanel(
                   ObjectType.CAMERA -> Icons.Default.Videocam
                   ObjectType.ARMATURE -> Icons.Default.Accessibility
                 }
-                Icon(icon, null, tint = if (isSelected) palette.accent else palette.textSecondary, modifier = Modifier.size(16.dp))
+                Icon(icon, null, tint = if (isSelected) palette.accent else palette.textSecondary, modifier = Modifier.size(15.dp))
                 Text(
-                  obj.name,
-                  color = palette.textPrimary,
-                  fontSize = 12.sp,
-                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                  text = if (isChildLayer) "└ ${obj.name}" else obj.name,
+                  color = if (obj.isLocked) palette.textMuted else palette.textPrimary,
+                  fontSize = 11.sp,
+                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
                 )
               }
 
-              Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconButton(onClick = { onToggleVisibility(obj) }, modifier = Modifier.size(26.dp)) {
-                  Icon(if (obj.isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff, "Visibility", tint = palette.textSecondary, modifier = Modifier.size(15.dp))
+              Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                IconButton(
+                  onClick = {
+                    renameObjectTarget = obj
+                    renameObjectText = obj.name
+                  },
+                  modifier = Modifier.size(24.dp).testTag("btn_rename_obj_${obj.id}")
+                ) {
+                  Icon(Icons.Default.Edit, "Rename Layer", tint = palette.textSecondary, modifier = Modifier.size(13.dp))
                 }
-                IconButton(onClick = { onDeleteObject(obj) }, modifier = Modifier.size(26.dp).testTag("btn_delete_obj_${obj.id}")) {
-                  Icon(Icons.Default.Delete, "Delete", tint = palette.danger, modifier = Modifier.size(15.dp))
+                IconButton(
+                  onClick = { onToggleObjectLock(obj) },
+                  modifier = Modifier.size(24.dp).testTag("btn_lock_obj_${obj.id}")
+                ) {
+                  Icon(
+                    if (obj.isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                    "Toggle Lock",
+                    tint = if (obj.isLocked) palette.warning else palette.textSecondary,
+                    modifier = Modifier.size(13.dp)
+                  )
+                }
+                IconButton(onClick = { onToggleVisibility(obj) }, modifier = Modifier.size(24.dp).testTag("btn_vis_obj_${obj.id}")) {
+                  Icon(if (obj.isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff, "Visibility", tint = palette.textSecondary, modifier = Modifier.size(14.dp))
+                }
+                IconButton(onClick = { onDeleteObject(obj) }, modifier = Modifier.size(24.dp).testTag("btn_delete_obj_${obj.id}")) {
+                  Icon(Icons.Default.Delete, "Delete", tint = palette.danger, modifier = Modifier.size(14.dp))
                 }
               }
             }
@@ -1378,6 +1453,43 @@ fun PropertiesPanel(
       },
       dismissButton = {
         TextButton(onClick = { showRenameArmatureDialog = false }) { Text("Cancel", color = palette.textSecondary) }
+      },
+      containerColor = palette.panelSurface
+    )
+  }
+
+  val targetRename = renameObjectTarget
+  if (targetRename != null) {
+    AlertDialog(
+      onDismissRequest = { renameObjectTarget = null },
+      title = { Text("Rename Layer", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+      text = {
+        OutlinedTextField(
+          value = renameObjectText,
+          onValueChange = { renameObjectText = it },
+          label = { Text("Layer Name", color = palette.textSecondary) },
+          singleLine = true,
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = palette.textPrimary,
+            unfocusedTextColor = palette.textPrimary,
+            focusedBorderColor = palette.accent,
+            unfocusedBorderColor = palette.border
+          ),
+          modifier = Modifier.fillMaxWidth().testTag("input_rename_layer")
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onRenameObject(targetRename, renameObjectText)
+            renameObjectTarget = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.textOnAccent),
+          modifier = Modifier.testTag("btn_confirm_rename_layer")
+        ) { Text("Save") }
+      },
+      dismissButton = {
+        TextButton(onClick = { renameObjectTarget = null }) { Text("Cancel", color = palette.textSecondary) }
       },
       containerColor = palette.panelSurface
     )
