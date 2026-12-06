@@ -49,6 +49,9 @@ fun EnhancedPhysicsControlBar(
   onResetPhysics: () -> Unit,
   onOpenSettings: () -> Unit,
   onToggleParticles: () -> Unit = { particles.isEmitting = !particles.isEmitting },
+  hasActiveCloth: Boolean = false,
+  onResetCloth: () -> Unit = {},
+  onRemoveCloth: () -> Unit = {},
   onClose: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
@@ -117,8 +120,26 @@ fun EnhancedPhysicsControlBar(
           colors = ButtonDefaults.buttonColors(containerColor = if (cloth.isRunning) BlenderCyan else BlenderCardBg),
           border = BorderStroke(1.dp, BlenderBorder),
           contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
-          modifier = Modifier.height(28.dp)
+          modifier = Modifier.height(28.dp).testTag("btn_toggle_cloth")
         ) { Text("Cloth", color = if (cloth.isRunning) Color.Black else Color.White, fontSize = 10.sp) }
+
+        if (hasActiveCloth) {
+          Button(
+            onClick = onResetCloth,
+            colors = ButtonDefaults.buttonColors(containerColor = BlenderCardBg),
+            border = BorderStroke(1.dp, BlenderCyan.copy(alpha = 0.7f)),
+            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.height(28.dp).testTag("btn_reset_cloth")
+          ) { Text("Reset Cloth", color = BlenderCyan, fontSize = 10.sp) }
+
+          Button(
+            onClick = onRemoveCloth,
+            colors = ButtonDefaults.buttonColors(containerColor = BlenderCardBg),
+            border = BorderStroke(1.dp, BlenderRed.copy(alpha = 0.75f)),
+            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.height(28.dp).testTag("btn_remove_cloth")
+          ) { Text("Remove Cloth", color = BlenderRed, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+        }
 
         Button(
           onClick = onToggleSoftBody,

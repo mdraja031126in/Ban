@@ -1,14 +1,19 @@
 package com.example.physics
 
 import androidx.compose.ui.graphics.Color
+import com.example.engine.ObjectType
+import com.example.engine.SceneObject
 import com.example.model3d.Face
+import com.example.model3d.Mat4
 import com.example.model3d.Mesh3D
 import com.example.model3d.Vec2
 import com.example.model3d.Vec3
 import com.example.model3d.Vertex
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 enum class ParticlePreset(val label: String) {
@@ -220,10 +225,55 @@ class ClothSimulator(val cols: Int = 7, val rows: Int = 7) {
     return Mesh3D(verts, mutableListOf(), faces)
   }
 
-  fun stepIntoMesh(mesh: Mesh3D, dt: Float) {
+  private data class ColliderVolume(
+    val invMatrix: Mat4,
+    val modelMatrix: Mat4,
+    val minLocal: Vec3,
+    val maxLocal: Vec3,
+    val worldCenter: Vec3,
+    val worldRadius: Float,
+    val isSphereLike: Boolean
+  )
+
+  fun clearCloth() {
+    isRunning = false
+    reset()
+  }
+
+  fun stepIntoMesh(
+    mesh: Mesh3D,
+    dt: Float,
+    colliders: List<SceneObject> = emptyList(),
+    clothWorldOffset: Vec3 = Vec3.ZERO
+  ) {
     if (!isRunning || mesh.vertices.size != cols * rows) return
+    val volumes = if (colliders.isEmpty()) emptyList() else colliders.mapNotNull { obj ->
+      if (!obj.isVisible || obj.type != ObjectType.MESH) return@mapNotNull null
+      val colMesh = obj.getActiveMesh() ?: return@mapNotNull null
+      if (colMesh.vertices.isEmpty()) return@mapNotNull null
+      val (minB, maxB) = colMesh.getBounds()
+      val m = obj.transform.toMatrix()
+      val invM = m.inverse()
+      val centerLocal = (minB + maxB) * 0.5f
+      val halfExt = (maxB - minB) * 0.5f
+      val maxScale = max(abs(obj.transform.scale.x), max(abs(obj.transform.scale.y), abs(obj.transform.scale.z))).coerceAtLeast(0.1f)
+      val worldRadius = halfExt.length() * maxScale + 0.08f
+      val lower = obj.name.lowercase()
+      val sphereLike = "sphere" in lower || "head" in lower || "capsule" in lower
+      ColliderVolume(
+        invMatrix = invM,
+        modelMatrix = m,
+        minLocal = minB,
+        maxLocal = maxB,
+        worldCenter = m.transformPoint(centerLocal),
+        worldRadius = worldRadius,
+        isSphereLike = sphereLike
+      )
+    }
+
     val steps = substeps.coerceIn(1, 5)
     val subDt = dt.coerceIn(0.001f, 0.05f) / steps
+    val margin = 0.06f
     repeat(steps) {
       simTime += subDt
       val gust = windForceX * (0.75f + 0.5f * sin(simTime * 3.1f))
@@ -257,6 +307,67 @@ class ClothSimulator(val cols: Int = 7, val rows: Int = 7) {
           if (r == 0 && (c == 0 || c == cols - 1)) continue
           val idx = r * cols + c
           var np = positions[idx] + velocities[idx] * subDt
+
+          // Collide against visible scene meshes in world space
+          if (volumes.isNotEmpty()) {
+            var worldPt = np + clothWorldOffset
+            for (vol in volumes) {
+              val dWorld = worldPt - vol.worldCenter
+              val distSq = dWorld.lengthSquared()
+              if (distSq > vol.worldRadius * vol.worldRadius) continue
+
+              val lp = vol.invMatrix.transformPoint(worldPt)
+              val minX = vol.minLocal.x - margin
+              val maxX = vol.maxLocal.x + margin
+              val minY = vol.minLocal.y - margin
+              val maxY = vol.maxLocal.y + margin
+              val minZ = vol.minLocal.z - margin
+              val maxZ = vol.maxLocal.z + margin
+
+              if (lp.x in minX..maxX && lp.y in minY..maxY && lp.z in minZ..maxZ) {
+                val pushedLocal = if (vol.isSphereLike) {
+                  val cLocal = (vol.minLocal + vol.maxLocal) * 0.5f
+                  val ext = (vol.maxLocal - vol.minLocal) * 0.5f
+                  val rApprox = max(ext.x, max(ext.y, ext.z)) + margin
+                  val dir = lp - cLocal
+                  val len = dir.length()
+                  if (len < 1e-4f) Vec3(cLocal.x, cLocal.y + rApprox, cLocal.z)
+                  else if (len < rApprox) cLocal + (dir / len) * rApprox
+                  else lp
+                } else {
+                  val dxMin = lp.x - minX
+                  val dxMax = maxX - lp.x
+                  val dyMin = lp.y - minY
+                  val dyMax = maxY - lp.y
+                  val dzMin = lp.z - minZ
+                  val dzMax = maxZ - lp.z
+                  val best = minOf(dxMin, dxMax, dyMin, dyMax, dzMin, dzMax)
+                  when (best) {
+                    dyMax -> lp.copy(y = maxY)
+                    dyMin -> lp.copy(y = minY)
+                    dxMin -> lp.copy(x = minX)
+                    dxMax -> lp.copy(x = maxX)
+                    dzMin -> lp.copy(z = minZ)
+                    else -> lp.copy(z = maxZ)
+                  }
+                }
+                if (pushedLocal !== lp) {
+                  val pushedWorld = vol.modelMatrix.transformPoint(pushedLocal)
+                  val pushNormal = (pushedWorld - worldPt).let {
+                    val l = it.length()
+                    if (l > 1e-5f) it / l else Vec3.UP
+                  }
+                  worldPt = pushedWorld
+                  np = worldPt - clothWorldOffset
+                  val vn = velocities[idx].dot(pushNormal)
+                  if (vn < 0f) {
+                    velocities[idx] = (velocities[idx] - pushNormal * vn) * 0.72f
+                  }
+                }
+              }
+            }
+          }
+
           if (np.y < 0.05f) {
             np = Vec3(np.x, 0.05f, np.z)
             velocities[idx] = velocities[idx] * 0.5f

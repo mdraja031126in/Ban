@@ -50,11 +50,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.LiveVoiceStatus
 import com.example.ai.RegisteredUiAction
 import com.example.animation.CharacterAction
+import com.example.auth.AuthManager
+import com.example.engine.GridStyle
 import com.example.engine.PerformanceStats
 import com.example.engine.ViewPreset
 import com.example.io.FileExportHelper
 import com.example.model3d.ObjectMode
 import com.example.physics.ParticlePreset
+import com.example.physics.WeatherPreset
 import com.example.rigging.RigPreset
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -104,9 +107,13 @@ fun StudioScreen(
   val currentProjectName by viewModel.currentProjectName.collectAsStateWithLifecycle()
   val savedProjects by viewModel.savedProjects.collectAsStateWithLifecycle()
   val roomProjects by viewModel.roomProjects.collectAsStateWithLifecycle()
+  val cloudProjects by viewModel.cloudProjects.collectAsStateWithLifecycle()
+  val isCloudSyncing by viewModel.isCloudSyncing.collectAsStateWithLifecycle()
+  val cloudSyncError by viewModel.cloudSyncError.collectAsStateWithLifecycle()
+  val authState by AuthManager.userState.collectAsStateWithLifecycle()
   val hasPendingRecovery by viewModel.hasPendingRecovery.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
-   val isInitializing by viewModel.isInitializing.collectAsStateWithLifecycle()
+  val isInitializing by viewModel.isInitializing.collectAsStateWithLifecycle()
 
   val aiSettings by viewModel.aiSettings.collectAsStateWithLifecycle()
   val isAiGenerating by viewModel.isAiGenerating.collectAsStateWithLifecycle()
@@ -156,6 +163,7 @@ fun StudioScreen(
   val isBehaviorLivePlaying by viewModel.isBehaviorLivePlaying.collectAsStateWithLifecycle()
   val compositorRevision by viewModel.compositorRevision.collectAsStateWithLifecycle()
   val selectedVehicleState by viewModel.selectedVehicleState.collectAsStateWithLifecycle()
+  val hasActiveCloth by viewModel.hasActiveCloth.collectAsStateWithLifecycle()
 
   var showRenderDialog by remember { mutableStateOf(false) }
   var showExportDialog by remember { mutableStateOf(false) }
@@ -192,7 +200,12 @@ fun StudioScreen(
   var showDeleteArmatureConfirm by remember { mutableStateOf(false) }
   var showOverlaysMenu by remember { mutableStateOf(false) }
   var showHistoryDialog by remember { mutableStateOf(false) }
-   var showMassiveExpansionDialog by remember { mutableStateOf(false) }
+  var showMassiveExpansionDialog by remember { mutableStateOf(false) }
+  var showUniversalSearchDialog by remember { mutableStateOf(false) }
+  var showUserManualDialog by remember { mutableStateOf(false) }
+  var showEnvQuickStrip by remember { mutableStateOf(true) }
+  var showPinnedTimeline by remember { mutableStateOf(false) }
+  var currentIsWideScreen by remember { mutableStateOf(false) }
   var pipPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
   var pendingImageHint by remember { mutableStateOf("") }
   var exportDialogTitle by remember { mutableStateOf("Export Wavefront OBJ") }
@@ -245,7 +258,7 @@ fun StudioScreen(
   }
 
   BackHandler {
-    if (isPropertiesOpen) {
+    if (isPropertiesOpen && !currentIsWideScreen) {
       viewModel.toggleProperties()
     } else {
       scope.launch {
@@ -292,6 +305,14 @@ fun StudioScreen(
   ) { uri ->
     if (uri != null) {
       viewModel.applyCustomTextureFromUri(context, uri)
+    }
+  }
+
+  val pickFloorTextureLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia()
+  ) { uri ->
+    if (uri != null) {
+      viewModel.applyFloorTextureFromUri(context, uri)
     }
   }
 
@@ -426,6 +447,7 @@ fun StudioScreen(
         .padding(innerPadding)
     ) {
       val isWideScreen = maxWidth >= 680.dp
+      SideEffect { currentIsWideScreen = isWideScreen }
       val isCompactHeight = maxHeight < 480.dp
       val effectiveShowCameraPip = showCameraPip &&
         !isCompactHeight &&
@@ -555,9 +577,40 @@ fun StudioScreen(
           liveVoiceStatus = liveVoiceStatus,
           onToggleLiveVoice = onToggleLiveVoiceAction,
           onOpenLiveVoicePanel = { viewModel.setLiveVoicePanelVisible(!isLiveVoicePanelVisible) },
+          onOpenSearch = { showUniversalSearchDialog = true },
+          onOpenUserManual = { showUserManualDialog = true },
+          isCloudAuthenticated = authState.isAuthenticated,
           isCameraViewActive = viewModel.camera.isCameraViewActive,
           isFullscreen = worldSettings.fullscreenMode
         )
+
+        if (!worldSettings.fullscreenMode) {
+          WorkspaceSuitesAndEnvironmentBar(
+            worldSettings = worldSettings,
+            activeWeather = viewModel.weatherSimulator.preset,
+            showEnvQuickStrip = showEnvQuickStrip,
+            onToggleEnvQuickStrip = { showEnvQuickStrip = !showEnvQuickStrip },
+            onOpenVideoEditor = onOpenVideoEditor,
+            onOpenTextStudio = onOpenTextStudio,
+            onOpenStickerStudio = onOpenStickerStudio,
+            onOpenColorGrading = onOpenColorGrading,
+            onOpenEnvironmentStudio = onOpenEnvironmentStudio,
+            onOpenGameDev = onOpenGameDev,
+            onApplySkyPreset = { viewModel.applyQuickEnvironmentPreset(it) },
+            onCycleWeather = {
+              val presets = WeatherPreset.entries
+              val nextIdx = (presets.indexOf(viewModel.weatherSimulator.preset) + 1) % presets.size
+              viewModel.selectWeatherPreset(presets[nextIdx])
+            },
+            onSelectGridStyle = { viewModel.setGridStyle(it) },
+            onPickFloorTexture = {
+              pickFloorTextureLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onAmbientChange = { ambient ->
+              viewModel.updateWorldSettings(worldSettings.copy(ambientIntensity = ambient))
+            }
+          )
+        }
 
         Row(
           modifier = Modifier
@@ -919,6 +972,7 @@ fun StudioScreen(
             if (objectMode == ObjectMode.SCULPT) {
               SculptBrushSettingsBar(
                 engine = viewModel.sculptEngine,
+                onExit = { viewModel.setObjectMode(ObjectMode.OBJECT) },
                 modifier = Modifier
                   .align(Alignment.TopStart)
                   .padding(start = 8.dp, top = 8.dp, end = 108.dp)
@@ -943,7 +997,8 @@ fun StudioScreen(
                   onToggleShowBones = { viewModel.toggleBonesOverlay() },
                   onUpdateBoneRotation = { bId, rot ->
                     viewModel.updateBoneTransformLive(bId, rotationDeg = rot)
-                  }
+                  },
+                  onExit = { viewModel.setObjectMode(ObjectMode.OBJECT) }
                 )
                 Row(
                   modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -992,10 +1047,13 @@ fun StudioScreen(
                 particles = viewModel.particleSimulator,
                 cloth = viewModel.clothSimulator,
                 worldSettings = physicsWorldSettings,
+                hasActiveCloth = hasActiveCloth,
                 onToggleRigidBody = { viewModel.toggleRigidBody() },
                 onToggleMultiRigid = { viewModel.toggleMultiRigidBodyWorld() },
                 onApplyImpulse = { viewModel.applyPhysicsImpulseToSelected() },
                 onToggleCloth = { viewModel.toggleClothSimulation() },
+                onResetCloth = { viewModel.resetClothSimulation() },
+                onRemoveCloth = { viewModel.removeClothSimulation() },
                 onToggleSoftBody = { viewModel.toggleSoftBodySelected() },
                 onToggleHairRope = { viewModel.toggleHairRopeSimulation() },
                 onToggleOcean = { viewModel.spawnAndToggleOceanWaves() },
@@ -1262,6 +1320,12 @@ fun StudioScreen(
                   onReorderObject = { obj, delta -> viewModel.reorderObject(obj, delta) },
                   onGroupObject = { viewModel.groupObjectUnderSelected(it) },
                   onUngroupObject = { viewModel.ungroupObject(it) },
+                  isClothActive = hasActiveCloth,
+                  onResetCloth = { viewModel.resetClothSimulation() },
+                  onRemoveCloth = { viewModel.removeClothSimulation() },
+                  onPickFloorTexture = {
+                    pickFloorTextureLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                  },
                   modifier = Modifier
                     .width(264.dp)
                     .border(1.dp, palette.border)
@@ -1351,6 +1415,12 @@ fun StudioScreen(
                 onReorderObject = { obj, delta -> viewModel.reorderObject(obj, delta) },
                 onGroupObject = { viewModel.groupObjectUnderSelected(it) },
                 onUngroupObject = { viewModel.ungroupObject(it) },
+                isClothActive = hasActiveCloth,
+                onResetCloth = { viewModel.resetClothSimulation() },
+                onRemoveCloth = { viewModel.removeClothSimulation() },
+                onPickFloorTexture = {
+                  pickFloorTextureLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
                 modifier = Modifier.width(284.dp)
               )
             }
@@ -1475,11 +1545,71 @@ fun StudioScreen(
             )
           }
           else -> {
-            BottomStatusBar(
-              selectedObject = selectedObj,
-              performanceStats = performanceStats,
-              onQuickRender = { showRenderDialog = true }
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+              if (showPinnedTimeline || objectMode == ObjectMode.POSE) {
+                TimelineBar(
+                  timeline = viewModel.timeline,
+                  onPlayToggle = { viewModel.togglePlay() },
+                  onStepForward = {
+                    viewModel.timeline.stepForward()
+                    viewModel.setFrame(viewModel.timeline.currentFrame)
+                  },
+                  onStepBackward = {
+                    viewModel.timeline.stepBackward()
+                    viewModel.setFrame(viewModel.timeline.currentFrame)
+                  },
+                  onJumpStart = {
+                    viewModel.timeline.jumpStart()
+                    viewModel.setFrame(viewModel.timeline.currentFrame)
+                  },
+                  onJumpEnd = {
+                    viewModel.timeline.jumpEnd()
+                    viewModel.setFrame(viewModel.timeline.currentFrame)
+                  },
+                  onSetFrame = { viewModel.setFrame(it) },
+                  onInsertKeyframe = { viewModel.insertKeyframe() },
+                  onInsertCameraKeyframe = { viewModel.insertCameraKeyframe() },
+                  onInsertMaterialKeyframe = { viewModel.insertMaterialKeyframe() },
+                  onCopyKeyframes = { viewModel.copyTimelineKeyframes() },
+                  onPasteKeyframes = { viewModel.pasteTimelineKeyframes() },
+                  onDeleteKeyframe = { viewModel.deleteKeyframesAtCurrentFrame() },
+                  onCycleInterpolation = { viewModel.cycleInterpolationAtCurrentFrame() },
+                  onExportAnimation = {
+                    scope.launch {
+                      val json = viewModel.exportAnimationJson()
+                      val saved = FileExportHelper.saveTextFileToDownloads(context, "IN3D_Animation.json", json)
+                      exportDialogTitle = "Export Animation Timeline"
+                      exportFormatName = "Keyframes & Camera Tracks (.JSON)"
+                      exportFileContent = json
+                      showExportDialog = true
+                      viewModel.showStatus(if (saved) "Saved IN3D_Animation.json to Downloads" else "Animation JSON ready")
+                    }
+                  },
+                  onImportAnimation = {
+                    animImportLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                  },
+                  onToggleLoop = { viewModel.toggleTimelineLoop() },
+                  onToggleReverse = { viewModel.toggleTimelineReverse() },
+                  onBlendFactorChange = { viewModel.setTimelineBlendFactor(it) },
+                  onOpenMotionStudio = { showMotionStudioDialog = true },
+                  selectedObjectId = selectedObjectId,
+                  onClose = {
+                    showPinnedTimeline = false
+                    if (objectMode == ObjectMode.POSE) {
+                      viewModel.setObjectMode(ObjectMode.OBJECT)
+                    }
+                  },
+                  isCompactHeight = true
+                )
+              }
+              BottomStatusBar(
+                selectedObject = selectedObj,
+                performanceStats = performanceStats,
+                isTimelinePinned = showPinnedTimeline,
+                onToggleTimeline = { showPinnedTimeline = !showPinnedTimeline },
+                onQuickRender = { showRenderDialog = true }
+              )
+            }
           }
         }
       }
@@ -1684,6 +1814,20 @@ fun StudioScreen(
       },
       onRefresh = { viewModel.refreshSavedProjects(context) },
       selectedFileName = roomProjects.firstOrNull { it.projectName == currentProjectName }?.fileName,
+      cloudProjects = cloudProjects,
+      isCloudAuthenticated = authState.isAuthenticated,
+      isCloudSyncing = isCloudSyncing,
+      cloudSyncError = cloudSyncError,
+      onLoadCloudProject = { record ->
+        viewModel.loadCloudProject(context, record) { showLoadDialog = false }
+      },
+      onDeleteCloudProject = { record ->
+        viewModel.deleteCloudProject(context, record)
+      },
+      onSyncCurrentToCloud = {
+        viewModel.saveCurrentProjectToCloud(context, currentProjectName)
+      },
+      onOpenAuth = { showAuthDialog = true },
       onDismiss = { showLoadDialog = false }
     )
   }
@@ -1861,6 +2005,9 @@ fun StudioScreen(
       onAuthSuccess = { email ->
         showAuthDialog = false
         viewModel.showStatus("Signed in: $email")
+      },
+      onSignOut = {
+        viewModel.signOutAccount(context)
       }
     )
   }
@@ -2204,11 +2351,238 @@ fun StudioScreen(
       onDismiss = { showAssetLibraryDialog = false }
     )
   }
+
+  if (showUniversalSearchDialog) {
+    val searchEntries = remember(selectedObj, authState.isAuthenticated, showPinnedTimeline) {
+      listOf(
+        UniversalSearchEntry("prim_cube", "Add Cube", "Geometry", "Spawn clay cube at origin", "box mesh primitive", Icons.Default.AddBox) { viewModel.addPrimitive("cube") },
+        UniversalSearchEntry("prim_sphere", "Add Sphere", "Geometry", "Spawn smooth clay sphere", "ball globe mesh", Icons.Default.Circle) { viewModel.addPrimitive("sphere") },
+        UniversalSearchEntry("prim_cylinder", "Add Cylinder", "Geometry", "Spawn cylinder primitive", "tube pillar mesh", Icons.Default.ViewInAr) { viewModel.addPrimitive("cylinder") },
+        UniversalSearchEntry("prim_cloth", "Add Cloth Plane", "Physics", "Spawn interactive simulated cloth", "fabric drape cloth", Icons.Default.Layers) { viewModel.addPrimitive("cloth") },
+        UniversalSearchEntry("prim_human", "Asset & Human Library", "Characters", "Realistic & Clay male/female rigged humans", "person character avatar", Icons.Default.AccessibilityNew) {
+          initialAssetLibraryTab = AssetLibraryTab.HUMANS
+          showAssetLibraryDialog = true
+        },
+        UniversalSearchEntry("char_studio", "Character Creator Studio", "Characters", "Customize face, body, hair & clothing", "morph proportions rig", Icons.Default.Person) { showCharacterStudioDialog = true },
+        UniversalSearchEntry("rig_studio", "Rigging & Weight Paint Studio", "Rigging", "Bone hierarchy, IK/FK & auto weights", "skeleton skinning armature", Icons.Default.AccountTree) { showRiggingStudioDialog = true },
+        UniversalSearchEntry("mode_sculpt", "Sculpt Mode", "Modes", "Organic clay sculpting brushes & dyntopo", "clay brush carve", Icons.Default.Brush) { viewModel.setObjectMode(ObjectMode.SCULPT) },
+        UniversalSearchEntry("mode_edit", "Edit Mode", "Modes", "Vertex, edge & face modeling tools", "extrude bevel inset", Icons.Default.Edit) { viewModel.setObjectMode(ObjectMode.EDIT) },
+        UniversalSearchEntry("mode_pose", "Pose Mode", "Modes", "Articulate rigged skeleton joints", "bones ik fk animation", Icons.Default.Accessibility) { viewModel.setObjectMode(ObjectMode.POSE) },
+        UniversalSearchEntry("gizmo_scale", "Scale Gizmo (Uniform & Axis)", "Tools", "Scale along X/Y/Z or corner handles", "resize size transform", Icons.Default.AspectRatio) { viewModel.setGizmoMode(GizmoMode.SCALE) },
+        UniversalSearchEntry("suite_video", "Video Editor Suite", "Suites", "Full multi-track timeline & clip editor", "video cut audio", Icons.Default.Movie) { onOpenVideoEditor() },
+        UniversalSearchEntry("suite_text", "Text Studio", "Suites", "Typography & motion title overlays", "font title captions", Icons.Default.Title) { onOpenTextStudio() },
+        UniversalSearchEntry("suite_stickers", "Sticker Studio", "Suites", "Stickers & graphic overlays", "emoji decal overlay", Icons.Default.EmojiEmotions) { onOpenStickerStudio() },
+        UniversalSearchEntry("suite_grading", "Color Grading Suite", "Suites", "LUTs, exposure, contrast & tint", "lut tone color", Icons.Default.Palette) { onOpenColorGrading() },
+        UniversalSearchEntry("suite_env", "Environment Studio", "Suites", "Procedural terrain, skies, lighting & grids", "sky world terrain", Icons.Default.Public) { onOpenEnvironmentStudio() },
+        UniversalSearchEntry("suite_gamedev", "GameDev Blueprint & Logic", "Suites", "Visual scripting & playable logic", "game logic script", Icons.Default.SportsEsports) { onOpenGameDev() },
+        UniversalSearchEntry("sky_day", "Day Sky Preset", "Environment", "Bright daylight sun & clear sky", "sun daylight morning", Icons.Default.WbSunny) { viewModel.applyQuickEnvironmentPreset("day") },
+        UniversalSearchEntry("sky_night", "Night Sky Preset", "Environment", "Moonlight night sky & stars", "moon dark night", Icons.Default.DarkMode) { viewModel.applyQuickEnvironmentPreset("night") },
+        UniversalSearchEntry("sky_sunset", "Sunset Sky Preset", "Environment", "Golden hour warm lighting", "dusk evening golden", Icons.Default.WbTwilight) { viewModel.applyQuickEnvironmentPreset("sunset") },
+        UniversalSearchEntry("sky_starry", "Starry Sky Preset", "Environment", "Deep night sky with bright stars", "stars galaxy night", Icons.Default.NightsStay) { viewModel.applyQuickEnvironmentPreset("starry") },
+        UniversalSearchEntry("grid_tech", "Technical Drafting Grid", "Grid", "Fine engineering grid with crosshairs", "cad drafting precision", Icons.Default.GridOn) { viewModel.setGridStyle(GridStyle.TECHNICAL_DRAFTING) },
+        UniversalSearchEntry("grid_blueprint", "Blueprint Floor Grid", "Grid", "Deep blueprint cyan drafting floor", "blueprint architectural", Icons.Default.Grid4x4) { viewModel.setGridStyle(GridStyle.BLUEPRINT) },
+        UniversalSearchEntry("grid_radial", "Radial Polar Grid", "Grid", "Concentric polar rings & spokes", "polar circle radial", Icons.Default.TrackChanges) { viewModel.setGridStyle(GridStyle.RADIAL) },
+        UniversalSearchEntry("grid_custom_tex", "Import Custom Floor Texture", "Grid", "Pick gallery image for 3D floor grid", "road grass ground image", Icons.Default.Image) {
+          pickFloorTextureLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        UniversalSearchEntry("dock_timeline", "Toggle Pinned Timeline", "Animation", "Show or hide timeline across all tabs", "keyframes playback loop", Icons.Default.Animation) { showPinnedTimeline = !showPinnedTimeline },
+        UniversalSearchEntry("physics_studio", "Physics & Cloth Studio", "Physics", "Rigid body, cloth drape & wind settings", "gravity collision ragdoll", Icons.Default.Bolt) { showPhysicsStudioDialog = true },
+        UniversalSearchEntry("cloud_auth", "Cloud Account & Sync", "Cloud", "Sign in with Google to sync projects", "firestore backup save", Icons.Default.CloudDone) { showAuthDialog = true },
+        UniversalSearchEntry("new_project", "New Project", "File", "Create a fresh uniquely named scene", "reset clear scene", Icons.Default.CreateNewFolder) { viewModel.resetScene() },
+        UniversalSearchEntry("user_manual", "Open User Manual", "Help", "Searchable guide for all IN3D features", "docs help tutorial", Icons.Default.MenuBook) { showUserManualDialog = true },
+        UniversalSearchEntry("quick_render", "Render Image (PBR / HDRI)", "Render", "Export high-res rendered PNG", "camera export render", Icons.Default.AutoAwesome) { showRenderDialog = true }
+      )
+    }
+    UniversalSearchDialog(
+      entries = searchEntries,
+      onDismiss = { showUniversalSearchDialog = false }
+    )
+  }
+
+  if (showUserManualDialog) {
+    UserManualDialog(
+      onDismiss = { showUserManualDialog = false }
+    )
+  }
+}
+
+@Composable
+private fun WorkspaceSuitesAndEnvironmentBar(
+  worldSettings: com.example.engine.WorldSettings,
+  activeWeather: WeatherPreset,
+  showEnvQuickStrip: Boolean,
+  onToggleEnvQuickStrip: () -> Unit,
+  onOpenVideoEditor: () -> Unit,
+  onOpenTextStudio: () -> Unit,
+  onOpenStickerStudio: () -> Unit,
+  onOpenColorGrading: () -> Unit,
+  onOpenEnvironmentStudio: () -> Unit,
+  onOpenGameDev: () -> Unit,
+  onApplySkyPreset: (String) -> Unit,
+  onCycleWeather: () -> Unit,
+  onSelectGridStyle: (GridStyle) -> Unit,
+  onPickFloorTexture: () -> Unit,
+  onAmbientChange: (Float) -> Unit
+) {
+  val palette = LocalStudioPalette.current
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .background(palette.panelBg)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(34.dp)
+        .horizontalScroll(rememberScrollState())
+        .padding(horizontal = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Text("Suites:", color = palette.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+      val suites = listOf(
+        Triple("Video Editor", "btn_suite_video_editor", onOpenVideoEditor),
+        Triple("Text Studio", "btn_suite_text_studio", onOpenTextStudio),
+        Triple("Stickers", "btn_suite_sticker_studio", onOpenStickerStudio),
+        Triple("Color Grading", "btn_suite_color_grading", onOpenColorGrading),
+        Triple("Environment", "btn_suite_environment", onOpenEnvironmentStudio),
+        Triple("GameDev", "btn_suite_gamedev", onOpenGameDev)
+      )
+      suites.forEach { (label, tag, onClick) ->
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = palette.cardBg,
+          border = BorderStroke(1.dp, palette.border),
+          modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag)
+        ) {
+          Text(
+            label,
+            color = palette.textPrimary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+          )
+        }
+      }
+      Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = if (showEnvQuickStrip) palette.accent.copy(alpha = 0.22f) else palette.cardBg,
+        border = BorderStroke(1.dp, if (showEnvQuickStrip) palette.accent else palette.border),
+        modifier = Modifier
+          .clip(RoundedCornerShape(6.dp))
+          .clickable(onClick = onToggleEnvQuickStrip)
+          .testTag("btn_toggle_env_quick_strip")
+      ) {
+        Text(
+          if (showEnvQuickStrip) "Env & Grid ▲" else "Env & Grid ▼",
+          color = if (showEnvQuickStrip) palette.accent else palette.textSecondary,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+      }
+    }
+    if (showEnvQuickStrip) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(34.dp)
+          .background(palette.header.copy(alpha = 0.72f))
+          .horizontalScroll(rememberScrollState())
+          .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+      ) {
+        Text("Sky:", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        listOf("Day" to "day", "Night" to "night", "Sunset" to "sunset", "Starry" to "starry").forEach { (lbl, key) ->
+          Surface(
+            shape = RoundedCornerShape(5.dp),
+            color = palette.cardBg,
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier
+              .clip(RoundedCornerShape(5.dp))
+              .clickable { onApplySkyPreset(key) }
+              .testTag("btn_quick_sky_$key")
+          ) {
+            Text(lbl, color = palette.textPrimary, fontSize = 9.5.sp, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(5.dp),
+          color = palette.cardBg,
+          border = BorderStroke(1.dp, palette.secondaryAccent.copy(alpha = 0.65f)),
+          modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .clickable(onClick = onCycleWeather)
+            .testTag("btn_quick_weather")
+        ) {
+          Text(
+            "Weather: ${activeWeather.label.substringBefore(" ")}",
+            color = palette.secondaryAccent,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+          )
+        }
+        Text("Grid:", color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        GridStyle.entries.forEach { gs ->
+          val active = worldSettings.gridStyle == gs
+          Surface(
+            shape = RoundedCornerShape(5.dp),
+            color = if (active) palette.accent else palette.cardBg,
+            border = BorderStroke(1.dp, if (active) palette.accentLight else palette.border),
+            modifier = Modifier
+              .clip(RoundedCornerShape(5.dp))
+              .clickable { onSelectGridStyle(gs) }
+              .testTag("btn_quick_grid_${gs.name.lowercase()}")
+          ) {
+            Text(
+              gs.label,
+              color = if (active) palette.textOnAccent else palette.textPrimary,
+              fontSize = 9.5.sp,
+              fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            )
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(5.dp),
+          color = palette.cardBg,
+          border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.8f)),
+          modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .clickable(onClick = onPickFloorTexture)
+            .testTag("btn_quick_floor_tex")
+        ) {
+          Text(
+            "Floor Tex",
+            color = palette.accent,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+          )
+        }
+        Text("Ambient:", color = palette.textSecondary, fontSize = 9.5.sp)
+        Slider(
+          value = worldSettings.ambientIntensity.coerceIn(0f, 1.5f),
+          onValueChange = onAmbientChange,
+          valueRange = 0f..1.5f,
+          modifier = Modifier.width(88.dp).height(22.dp),
+          colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent)
+        )
+      }
+    }
+    HorizontalDivider(color = palette.border, thickness = 0.8.dp)
+  }
 }
 
 @Composable
 private fun SculptBrushSettingsBar(
   engine: com.example.engine.SculptEngine,
+  onExit: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val palette = LocalStudioPalette.current
@@ -2220,12 +2594,37 @@ private fun SculptBrushSettingsBar(
   var dyntopo by remember { mutableStateOf(engine.dyntopoEnabled) }
 
   Card(
-    modifier = modifier.width(226.dp),
+    modifier = modifier.width(236.dp),
     colors = CardDefaults.cardColors(containerColor = palette.header.copy(alpha = 0.94f)),
     shape = RoundedCornerShape(8.dp)
   ) {
     Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text("Brush: ${engine.currentBrush.label}", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("Brush: ${engine.currentBrush.label}", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        if (onExit != null) {
+          Surface(
+            shape = RoundedCornerShape(5.dp),
+            color = palette.danger.copy(alpha = 0.2f),
+            border = BorderStroke(1.dp, palette.danger),
+            modifier = Modifier
+              .clip(RoundedCornerShape(5.dp))
+              .clickable(onClick = onExit)
+              .testTag("btn_exit_sculpt_mode")
+          ) {
+            Text(
+              "Exit Sculpt",
+              color = palette.danger,
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+          }
+        }
+      }
       Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         SmallToggleChip("Sym X", symX, palette.accent) { symX = !symX; engine.symmetryX = symX }
         SmallToggleChip("Y", symY, palette.accent) { symY = !symY; engine.symmetryY = symY }
@@ -2278,13 +2677,15 @@ private fun SmallToggleChip(
 private fun BottomStatusBar(
   selectedObject: com.example.engine.SceneObject?,
   performanceStats: PerformanceStats,
+  isTimelinePinned: Boolean = false,
+  onToggleTimeline: () -> Unit = {},
   onQuickRender: () -> Unit
 ) {
   val palette = LocalStudioPalette.current
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .height(32.dp)
+      .height(34.dp)
       .background(palette.header)
       .padding(horizontal = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -2315,22 +2716,55 @@ private fun BottomStatusBar(
       }
     }
     Spacer(Modifier.width(6.dp))
-    Surface(
-      shape = RoundedCornerShape(6.dp),
-      color = palette.cardBg,
-      border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.7f)),
-      modifier = Modifier
-        .clip(RoundedCornerShape(6.dp))
-        .clickable(onClick = onQuickRender)
-        .testTag("btn_status_render")
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+      Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = if (isTimelinePinned) palette.accent.copy(alpha = 0.22f) else palette.cardBg,
+        border = BorderStroke(1.dp, if (isTimelinePinned) palette.accent else palette.border),
+        modifier = Modifier
+          .clip(RoundedCornerShape(6.dp))
+          .clickable(onClick = onToggleTimeline)
+          .testTag("btn_status_timeline")
       ) {
-        Icon(Icons.Default.AutoAwesome, null, tint = palette.accent, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(4.dp))
-        Text("Render", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Row(
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Icon(
+            Icons.Default.Animation,
+            null,
+            tint = if (isTimelinePinned) palette.accent else palette.textPrimary,
+            modifier = Modifier.size(13.dp)
+          )
+          Spacer(Modifier.width(4.dp))
+          Text(
+            "Timeline",
+            color = if (isTimelinePinned) palette.accent else palette.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+          )
+        }
+      }
+      Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = palette.cardBg,
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.7f)),
+        modifier = Modifier
+          .clip(RoundedCornerShape(6.dp))
+          .clickable(onClick = onQuickRender)
+          .testTag("btn_status_render")
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Icon(Icons.Default.AutoAwesome, null, tint = palette.accent, modifier = Modifier.size(13.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Render", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
       }
     }
   }

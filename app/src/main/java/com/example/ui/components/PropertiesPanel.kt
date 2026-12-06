@@ -103,6 +103,10 @@ fun PropertiesPanel(
   onReorderObject: (SceneObject, Int) -> Unit = { _, _ -> },
   onGroupObject: (SceneObject) -> Unit = {},
   onUngroupObject: (SceneObject) -> Unit = {},
+  isClothActive: Boolean = false,
+  onResetCloth: () -> Unit = {},
+  onRemoveCloth: () -> Unit = {},
+  onPickFloorTexture: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val palette = LocalStudioPalette.current
@@ -144,9 +148,23 @@ fun PropertiesPanel(
       }
       if (onClose != null) {
         Spacer(Modifier.width(4.dp))
+        Surface(
+          color = palette.cardBg,
+          shape = RoundedCornerShape(4.dp),
+          modifier = Modifier.testTag("badge_inspector_pinned")
+        ) {
+          Text(
+            "PINNED",
+            color = palette.secondaryAccent,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+          )
+        }
+        Spacer(Modifier.width(4.dp))
         StudioPanelCloseButton(
           onClick = onClose,
-          contentDescription = "Close Properties Panel",
+          contentDescription = "Collapse Properties Panel",
           size = 32.dp,
           testTag = "btn_close_properties"
         )
@@ -1228,6 +1246,28 @@ fun PropertiesPanel(
               }
 
               Spacer(Modifier.height(10.dp))
+              if (isClothActive || selectedObject.name.contains("cloth", ignoreCase = true)) {
+                SectionHeader("Cloth Simulation")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  OutlinedButton(
+                    onClick = onResetCloth,
+                    modifier = Modifier.weight(1f).height(32.dp).testTag("btn_prop_reset_cloth"),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.secondaryAccent)
+                  ) {
+                    Text("Reset Cloth", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                  }
+                  OutlinedButton(
+                    onClick = onRemoveCloth,
+                    modifier = Modifier.weight(1f).height(32.dp).testTag("btn_prop_remove_cloth"),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger)
+                  ) {
+                    Text("Remove Cloth", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                  }
+                }
+                Spacer(Modifier.height(8.dp))
+              }
               Button(
                 onClick = onOpenPhysicsStudio,
                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.textOnAccent),
@@ -1377,6 +1417,61 @@ fun PropertiesPanel(
             ToggleRow("Ortho Vertical Grid", worldSettings.gridShowOrtho) { onUpdateWorldSettings(worldSettings.copy(gridShowOrtho = it)) }
             ToggleRow("Grid Snapping (Move)", worldSettings.gridSnappingEnabled) { onUpdateWorldSettings(worldSettings.copy(gridSnappingEnabled = it)) }
             ToggleRow("Ground Plane Hint", worldSettings.showGroundPlane) { onUpdateWorldSettings(worldSettings.copy(showGroundPlane = it)) }
+
+            Spacer(Modifier.height(6.dp))
+            SectionHeader("Grid Style & Floor Texture")
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+              GridStyle.entries.forEach { gs ->
+                StudioActionChip(
+                  label = gs.label,
+                  selected = worldSettings.gridStyle == gs,
+                  onClick = { onUpdateWorldSettings(worldSettings.copy(gridStyle = gs, showGrid = true)) },
+                  testTag = "prop_grid_style_${gs.name.lowercase()}"
+                )
+              }
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+              onClick = onPickFloorTexture,
+              modifier = Modifier.fillMaxWidth().height(34.dp).testTag("btn_pick_floor_texture"),
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.secondaryAccent)
+            ) {
+              Icon(Icons.Default.Image, null, modifier = Modifier.size(14.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(
+                if (worldSettings.customFloorTextureId.isNullOrBlank()) "Pick Floor Image" else "Change Floor Image",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+              )
+            }
+            if (worldSettings.gridStyle == GridStyle.CUSTOM_TEXTURE || !worldSettings.customFloorTextureId.isNullOrBlank()) {
+              SliderRow(
+                label = "Floor Tex Scale",
+                value = worldSettings.floorTextureScale,
+                min = 0.25f,
+                max = 6f,
+                decimals = 2,
+                defaultValue = 1f,
+                testTagPrefix = "prop_floor_tex_scale"
+              ) {
+                onUpdateWorldSettings(worldSettings.copy(floorTextureScale = it))
+              }
+              SliderRow(
+                label = "Floor Tex Opacity",
+                value = worldSettings.floorTextureOpacity,
+                min = 0.1f,
+                max = 1f,
+                decimals = 2,
+                defaultValue = 0.72f,
+                testTagPrefix = "prop_floor_tex_opacity"
+              ) {
+                onUpdateWorldSettings(worldSettings.copy(floorTextureOpacity = it))
+              }
+            }
 
             Spacer(Modifier.height(8.dp))
             SectionHeader("Viewport Overlays")

@@ -1,0 +1,79 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasOnlyAllowedFields(allowed) {
+      return request.resource.data.keys().hasOnly(allowed);
+    }
+
+    function isValidCloudProject(userId, projectId) {
+      return hasOnlyAllowedFields([
+          'id',
+          'userId',
+          'projectName',
+          'objectCount',
+          'totalFaces',
+          'sceneJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id',
+          'userId',
+          'projectName',
+          'objectCount',
+          'totalFaces',
+          'sceneJson'
+        ])
+        && request.resource.data.id is string
+        && request.resource.data.id == projectId
+        && request.resource.data.id.size() > 0
+        && request.resource.data.id.size() <= 128
+        && request.resource.data.userId is string
+        && request.resource.data.userId == userId
+        && request.resource.data.projectName is string
+        && request.resource.data.projectName.size() > 0
+        && request.resource.data.projectName.size() <= 120
+        && request.resource.data.objectCount is int
+        && request.resource.data.objectCount >= 0
+        && request.resource.data.objectCount <= 5000
+        && request.resource.data.totalFaces is int
+        && request.resource.data.totalFaces >= 0
+        && request.resource.data.totalFaces <= 2000000
+        && request.resource.data.sceneJson is string
+        && request.resource.data.sceneJson.size() >= 2
+        && request.resource.data.sceneJson.size() <= 900000;
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId)
+        && isValidCloudProject(userId, projectId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidCloudProject(userId, projectId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isOwner(userId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -286,6 +286,7 @@ object TextureManager {
   ): Set<String> {
     val ids = linkedSetOf<String>()
     worldSettings.customSkyTextureId?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+    worldSettings.customFloorTextureId?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
     for (obj in objects) {
       val m = obj.material
       listOfNotNull(

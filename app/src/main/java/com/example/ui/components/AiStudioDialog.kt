@@ -458,6 +458,7 @@ fun ArmaturePoseBar(
   showBones: Boolean = true,
   onToggleShowBones: () -> Unit = {},
   onUpdateBoneRotation: ((String, Vec3) -> Unit)? = null,
+  onExit: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val palette = LocalStudioPalette.current
@@ -522,6 +523,13 @@ fun ArmaturePoseBar(
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
             modifier = Modifier.height(24.dp).testTag("btn_pose_next_bone")
           ) { Text("Next", fontSize = 10.sp, color = palette.secondaryAccent) }
+          if (onExit != null) {
+            TextButton(
+              onClick = onExit,
+              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+              modifier = Modifier.height(24.dp).testTag("btn_exit_pose_mode")
+            ) { Text("Exit", fontSize = 10.sp, color = BlenderRed, fontWeight = FontWeight.Bold) }
+          }
         }
       }
 

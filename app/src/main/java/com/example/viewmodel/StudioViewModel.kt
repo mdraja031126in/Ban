@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.*
 import com.example.animation.*
+import com.example.auth.AuthManager
 import com.example.behavior.*
 import com.example.database.DatabaseModule
 import com.example.database.LocalStorageRepository
@@ -91,6 +92,8 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
   val characterController = CharacterController()
   val facialAnimator = FacialAnimator()
   private var activeClothObjectId: String? = null
+  private val _hasActiveCloth = MutableStateFlow(false)
+  val hasActiveCloth: StateFlow<Boolean> = _hasActiveCloth.asStateFlow()
   private var activeOceanObjectId: String? = null
   private var vfxSimClockSec = 0f
 
@@ -138,7 +141,7 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
   private val _gizmoMode = MutableStateFlow(GizmoMode.TRANSLATE)
   val gizmoMode: StateFlow<GizmoMode> = _gizmoMode.asStateFlow()
 
-  private val _isPropertiesOpen = MutableStateFlow(false)
+  private val _isPropertiesOpen = MutableStateFlow(true)
   val isPropertiesOpen: StateFlow<Boolean> = _isPropertiesOpen.asStateFlow()
 
   private val _isKnifeToolActive = MutableStateFlow(false)
@@ -203,14 +206,25 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
   val renderQueue: StateFlow<List<RenderQueueItem>> = _renderQueue.asStateFlow()
 
   // Project Persistence, Autosave Recovery & Storage Telemetry
-  private val _currentProjectName = MutableStateFlow("Scene_01")
+  private val _currentProjectName = MutableStateFlow("New Project")
   val currentProjectName: StateFlow<String> = _currentProjectName.asStateFlow()
+
+  private val sessionCreatedProjectNames = mutableSetOf("New Project")
 
   private val _savedProjects = MutableStateFlow<List<SavedProjectSummary>>(emptyList())
   val savedProjects: StateFlow<List<SavedProjectSummary>> = _savedProjects.asStateFlow()
 
   private val _roomProjects = MutableStateFlow<List<ProjectMetadataEntity>>(emptyList())
   val roomProjects: StateFlow<List<ProjectMetadataEntity>> = _roomProjects.asStateFlow()
+
+  private val _cloudProjects = MutableStateFlow<List<CloudProjectRecord>>(emptyList())
+  val cloudProjects: StateFlow<List<CloudProjectRecord>> = _cloudProjects.asStateFlow()
+
+  private val _isCloudSyncing = MutableStateFlow(false)
+  val isCloudSyncing: StateFlow<Boolean> = _isCloudSyncing.asStateFlow()
+
+  private val _cloudSyncError = MutableStateFlow<String?>(null)
+  val cloudSyncError: StateFlow<String?> = _cloudSyncError.asStateFlow()
 
   private val _storageStats = MutableStateFlow<StorageStats?>(null)
   val storageStats: StateFlow<StorageStats?> = _storageStats.asStateFlow()
@@ -224,9 +238,10 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
   private val _isInitializing = MutableStateFlow(true)
   val isInitializing: StateFlow<Boolean> = _isInitializing.asStateFlow()
 
-  // Local Room Storage Repository & Viewport Recorder
+  // Local Room Storage & Cloud Sync Repositories + Viewport Recorder
   private var localStorageRepository: LocalStorageRepository? = null
   private var roomObserverJob: Job? = null
+  private var cloudObserverJob: Job? = null
   val viewportRecorder = ViewportRecorder()
 
   private val _recordingSessionState = MutableStateFlow(RecordingSessionState())
@@ -392,8 +407,16 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
     }
   }
 
-  fun getNextUniqueProjectNameSync(): String {
-    val existing = _roomProjects.value.map { it.projectName.trim() }.toSet()
+  fun getNextUniqueProjectNameSync(excludeCurrentName: Boolean = false): String {
+    val existing = buildSet {
+      addAll(_roomProjects.value.map { it.projectName.trim() })
+      addAll(_savedProjects.value.map { it.projectName.trim() })
+      addAll(_cloudProjects.value.map { it.projectName.trim() })
+      addAll(sessionCreatedProjectNames)
+      if (excludeCurrentName) {
+        add(_currentProjectName.value.trim())
+      }
+    }
     if (!existing.contains("New Project")) return "New Project"
     var i = 1
     while (existing.contains("New Project $i")) {
@@ -806,7 +829,10 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
             val clothObj = _objects.value.firstOrNull { it.id == activeClothObjectId }
             val clothMesh = clothObj?.mesh
             if (clothObj != null && clothMesh != null) {
-              clothSimulator.stepIntoMesh(clothMesh, dt)
+              val colliders = _objects.value.filter {
+                it.id != activeClothObjectId && it.isVisible && it.type == ObjectType.MESH
+              }
+              clothSimulator.stepIntoMesh(clothMesh, dt, colliders, clothObj.transform.position)
               clothObj.invalidateMeshCache()
             }
           }
@@ -1209,6 +1235,95 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
     }
     bumpViewport()
     syncSimulationLoop()
+  }
+
+  fun setGridStyle(style: GridStyle) {
+    updateWorldSettings(_worldSettings.value.copy(gridStyle = style, showGrid = true))
+    showStatus("Grid Style: ${style.label}")
+  }
+
+  fun applyQuickEnvironmentPreset(presetName: String) {
+    val cur = _worldSettings.value
+    val next = when (presetName.lowercase()) {
+      "night" -> cur.copy(
+        timeOfDayHours = 23.0f,
+        skyMode = SkyMode.NIGHT_SKY,
+        sunAzimuthDeg = 210f,
+        sunElevationDeg = -18f,
+        sunIntensity = 0.14f,
+        sunColor = Color(0xFF7FA6E8),
+        moonVisible = true,
+        moonBrightness = 0.85f,
+        starBrightness = 1.0f,
+        fogDensityOverride = 0.12f,
+        fogColor = Color(0xFF0E172A),
+        worldBrightness = 0.60f,
+        ambientIntensity = 0.16f,
+        ambientColor = Color(0xFF47608E),
+        hdriPreset = HdriPreset.NIGHT_NEON,
+        customSkyGradientEnabled = true,
+        skyTopColor = Color(0xFF040814),
+        skyHorizonColor = Color(0xFF152544)
+      )
+      "sunset" -> cur.copy(
+        timeOfDayHours = 18.4f,
+        skyMode = SkyMode.AUTO_TIME,
+        sunAzimuthDeg = 275f,
+        sunElevationDeg = 10f,
+        sunIntensity = 1.15f,
+        sunColor = Color(0xFFFF884D),
+        moonVisible = true,
+        moonBrightness = 0.38f,
+        starBrightness = 0.25f,
+        fogDensityOverride = 0.16f,
+        fogColor = Color(0xFFCC725E),
+        worldBrightness = 0.94f,
+        ambientIntensity = 0.26f,
+        ambientColor = Color(0xFFE8A496),
+        hdriPreset = HdriPreset.SUNSET_GOLDEN,
+        customSkyGradientEnabled = true,
+        skyTopColor = Color(0xFF281E4D),
+        skyHorizonColor = Color(0xFFE86A42)
+      )
+      "starry" -> cur.copy(
+        timeOfDayHours = 1.0f,
+        skyMode = SkyMode.NIGHT_SKY,
+        sunElevationDeg = -32f,
+        sunIntensity = 0.10f,
+        moonVisible = true,
+        moonBrightness = 0.95f,
+        cloudDensity = 0.05f,
+        starBrightness = 1.5f,
+        fogDensityOverride = 0.05f,
+        worldBrightness = 0.64f,
+        ambientIntensity = 0.18f,
+        ambientColor = Color(0xFF5272AC),
+        hdriPreset = HdriPreset.NIGHT_NEON,
+        customSkyGradientEnabled = true,
+        skyTopColor = Color(0xFF02040D),
+        skyHorizonColor = Color(0xFF0F1D3A)
+      )
+      else -> cur.copy(
+        timeOfDayHours = 13.5f,
+        skyMode = SkyMode.DAY_SKY,
+        sunAzimuthDeg = 42f,
+        sunElevationDeg = 55f,
+        sunIntensity = 1.25f,
+        sunColor = Color(0xFFFFF6E5),
+        moonVisible = false,
+        moonBrightness = 0.2f,
+        starBrightness = 0f,
+        fogDensityOverride = 0f,
+        worldBrightness = 1.05f,
+        ambientIntensity = 0.34f,
+        ambientColor = Color(0xFFDCE8FA),
+        weatherPreset = com.example.model3d.WeatherPreset.CLEAR,
+        hdriPreset = HdriPreset.OVERCAST_OUTDOOR,
+        customSkyGradientEnabled = false
+      )
+    }
+    updateWorldSettings(next)
+    showStatus("Environment: $presetName")
   }
 
   fun toggleFullscreen() {
@@ -1872,7 +1987,8 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
     }
     if (activeClothObjectId == obj.id) {
       activeClothObjectId = null
-      clothSimulator.isRunning = false
+      _hasActiveCloth.value = false
+      clothSimulator.clearCloth()
     }
     if (softBodySolver.targetObjectId == obj.id) {
       softBodySolver.isRunning = false
@@ -2313,6 +2429,29 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
     }
   }
 
+  fun applyFloorTextureFromUri(context: Context, uri: Uri) {
+    viewModelScope.launch {
+      val maxDim = if (_worldSettings.value.qualityMode == QualityMode.LOW_POLY) 512 else 1024
+      val res = TextureManager.loadCompressedTexture(context, uri, maxDimension = maxDim)
+      res.onSuccess { texId ->
+        val assetsDir = ProjectRepository.getProjectAssetsDir(context, _currentProjectName.value)
+        withContext(Dispatchers.IO) {
+          TextureManager.persistProjectTextures(assetsDir, listOf(texId))
+        }
+        updateWorldSettings(
+          _worldSettings.value.copy(
+            showGrid = true,
+            gridStyle = GridStyle.CUSTOM_TEXTURE,
+            customFloorTextureId = texId
+          )
+        )
+        showStatus("Applied Custom Floor Grid Texture")
+      }.onFailure { err ->
+        showStatus("Floor texture error: ${err.message ?: "Unable to load image"}")
+      }
+    }
+  }
+
   fun add3dText(
     text: String,
     depth: Float = 0.35f,
@@ -2683,6 +2822,7 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
           material = PbrMaterial("Woven Silk", Color(0xFF42A5F5), metallic = 0.05f, roughness = 0.72f, doubleSided = true)
         )
         activeClothObjectId = clothObj.id
+        _hasActiveCloth.value = true
         _objects.value = _objects.value + clothObj
         selectObject(clothObj)
         showStatus("Added 7x7 Mass-Spring Cloth Banner")
@@ -5160,10 +5300,52 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
   fun toggleClothSimulation() {
     if (activeClothObjectId == null || _objects.value.none { it.id == activeClothObjectId }) {
       addPrimitive("cloth")
+    } else {
+      _hasActiveCloth.value = true
     }
     clothSimulator.isRunning = !clothSimulator.isRunning
     syncSimulationLoop()
     showStatus(if (clothSimulator.isRunning) "Cloth Simulation Running" else "Cloth Simulation Paused")
+  }
+
+  fun resetClothSimulation() {
+    clothSimulator.isRunning = false
+    clothSimulator.reset()
+    val clothId = activeClothObjectId
+    if (clothId != null) {
+      val obj = _objects.value.firstOrNull { it.id == clothId }
+      if (obj != null) {
+        obj.mesh = clothSimulator.buildClothMesh()
+        obj.invalidateMeshCache()
+      } else {
+        activeClothObjectId = null
+        _hasActiveCloth.value = false
+      }
+    }
+    _objects.value = _objects.value.toList()
+    syncSimulationLoop()
+    bumpViewport()
+    showStatus("Cloth Reset to Initial Pose")
+  }
+
+  fun removeClothSimulation() {
+    clothSimulator.clearCloth()
+    val clothId = activeClothObjectId
+    activeClothObjectId = null
+    _hasActiveCloth.value = false
+    if (clothId != null) {
+      val remaining = _objects.value.filterNot { it.id == clothId }
+      if (remaining.size != _objects.value.size) {
+        _objects.value = remaining
+        if (_selectedObjectId.value == clothId) {
+          _selectedObjectId.value = remaining.firstOrNull { it.type == ObjectType.MESH }?.id ?: remaining.firstOrNull()?.id
+        }
+        _selectedObjectIds.value = _selectedObjectIds.value - clothId
+      }
+    }
+    syncSimulationLoop()
+    bumpViewport()
+    showStatus("Cloth Simulation Removed")
   }
 
   fun toggleLegacyParticles() {
@@ -5828,6 +6010,7 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
       )
       res.onSuccess { savedName ->
         _currentProjectName.value = savedName
+        sessionCreatedProjectNames.add(savedName)
         val summaries = ProjectRepository.listProjects(appContext)
         withContext(Dispatchers.IO) {
           if (summaries.isNotEmpty()) {
@@ -5839,7 +6022,17 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
         }
         ProjectRepository.clearAutosave(appContext)
         refreshStorageStats(appContext)
-        showStatus("Saved project: $savedName")
+        val uid = AuthManager.currentUser?.uid
+        if (uid != null) {
+          val cloudRes = syncProjectSnapshotToCloud(appContext, uid, savedName)
+          cloudRes.onSuccess {
+            showStatus("Saved locally & synced to cloud: $savedName")
+          }.onFailure {
+            showStatus("Saved locally ($savedName); cloud sync deferred")
+          }
+        } else {
+          showStatus("Saved project: $savedName")
+        }
       }.onFailure { err ->
         showStatus("Save failed: ${err.message ?: "Unknown error"}")
       }
@@ -5847,47 +6040,171 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
     }
   }
 
+  fun startCloudProjectObserver(context: Context, uid: String) {
+    val appCtx = context.applicationContext
+    cloudObserverJob?.cancel()
+    _cloudSyncError.value = null
+    cloudObserverJob = viewModelScope.launch {
+      try {
+        CloudProjectRepository.observeUserProjects(appCtx, uid).collect { list ->
+          _cloudProjects.value = list
+          _cloudSyncError.value = null
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (t: Throwable) {
+        _cloudSyncError.value = t.message ?: "Cloud sync offline"
+      }
+    }
+  }
+
+  fun stopCloudProjectObserver() {
+    cloudObserverJob?.cancel()
+    cloudObserverJob = null
+    _cloudProjects.value = emptyList()
+    _cloudSyncError.value = null
+  }
+
+  fun signOutAccount(context: Context) {
+    AuthManager.signOut(context.applicationContext) {
+      stopCloudProjectObserver()
+    }
+    showStatus("Signed out of cloud account")
+  }
+
+  private suspend fun syncProjectSnapshotToCloud(
+    appContext: Context,
+    uid: String,
+    projectName: String
+  ): Result<CloudProjectRecord> {
+    val objs = _objects.value
+    val totalFaces = objs.sumOf { it.getActiveMesh()?.faces?.size ?: 0 }
+    val rawJson = ProjectRepository.serializeSceneToJsonString(
+      projectName = projectName,
+      objects = objs,
+      selectedObjectId = _selectedObjectId.value,
+      worldSettings = _worldSettings.value,
+      camera = camera,
+      armature = _armature.value,
+      sceneCameras = _sceneCameras.value,
+      activeCameraId = _activeCameraId.value,
+      textLayers = _textLayers.value,
+      stickerLayers = _stickerLayers.value,
+      videoEditorJson = videoEditorEngine.toJsonString(),
+      timelineJson = timeline.toJsonObject().toString(),
+      motionPathsJson = serializeMotionPathsJson(),
+      behaviorsJson = serializeBehaviorsJson(),
+      compositorJson = compositorGraph.toJsonObject().toString()
+    )
+    return CloudProjectRepository.saveCloudProject(
+      context = appContext,
+      uid = uid,
+      projectName = projectName,
+      objectCount = objs.size,
+      totalFaces = totalFaces,
+      rawSceneJson = rawJson
+    )
+  }
+
+  fun saveCurrentProjectToCloud(context: Context, projectName: String = _currentProjectName.value) {
+    val uid = AuthManager.currentUser?.uid
+    if (uid == null) {
+      showStatus("Sign in with Google to save projects to Cloud Sync")
+      return
+    }
+    viewModelScope.launch {
+      _isCloudSyncing.value = true
+      _cloudSyncError.value = null
+      val res = syncProjectSnapshotToCloud(context.applicationContext, uid, projectName)
+      res.onSuccess { record ->
+        showStatus("Synced '${record.projectName}' to Google Cloud")
+      }.onFailure { err ->
+        _cloudSyncError.value = err.message
+        showStatus("Cloud sync failed: ${err.message ?: "Unknown error"}")
+      }
+      _isCloudSyncing.value = false
+    }
+  }
+
+  fun loadCloudProject(context: Context, record: CloudProjectRecord, onLoaded: () -> Unit = {}) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val decoded = runCatching { CloudProjectRepository.decodeScenePayloadFromCloud(record.sceneJson) }
+        .getOrElse {
+          showStatus("Failed to decode cloud project: ${it.message}")
+          _isBusy.value = false
+          return@launch
+        }
+      val res = ProjectRepository.deserializeSceneFromJsonString(context.applicationContext, decoded)
+      res.onSuccess { loaded ->
+        applyLoadedProjectData(loaded)
+        showStatus("Loaded from Cloud: ${loaded.projectName}")
+        onLoaded()
+      }.onFailure { err ->
+        showStatus("Cloud load failed: ${err.message ?: "Invalid project payload"}")
+      }
+      _isBusy.value = false
+    }
+  }
+
+  fun deleteCloudProject(context: Context, record: CloudProjectRecord) {
+    val uid = AuthManager.currentUser?.uid ?: return
+    viewModelScope.launch {
+      val res = CloudProjectRepository.deleteCloudProject(context.applicationContext, uid, record.id)
+      res.onSuccess {
+        showStatus("Deleted '${record.projectName}' from cloud")
+      }.onFailure { err ->
+        showStatus("Cloud delete failed: ${err.message ?: "Error"}")
+      }
+    }
+  }
+
+  private fun applyLoadedProjectData(loaded: LoadedProjectData) {
+    pushUndoSnapshot("Load ${loaded.projectName}")
+    _currentProjectName.value = loaded.projectName
+    sessionCreatedProjectNames.add(loaded.projectName)
+    _objects.value = loaded.objects
+    val loadedPrimaryId = loaded.selectedObjectId ?: loaded.objects.firstOrNull()?.id
+    _selectedObjectId.value = loadedPrimaryId
+    _selectedObjectIds.value = listOfNotNull(loadedPrimaryId).toSet()
+    loaded.objects.forEach { it.isSelected = (it.id == loadedPrimaryId) }
+    _worldSettings.value = loaded.worldSettings
+    _armature.value = loaded.armature
+    _selectedBoneId.value = loaded.armature?.bones?.firstOrNull { it.isSelected }?.id
+    if (loaded.sceneCameras.isNotEmpty()) {
+      _sceneCameras.value = loaded.sceneCameras
+      _activeCameraId.value = loaded.activeCameraId ?: loaded.sceneCameras.first().id
+    }
+    if (loaded.textLayers.isNotEmpty()) {
+      _textLayers.value = loaded.textLayers
+    }
+    _stickerLayers.value = loaded.stickerLayers
+    loaded.timelineJson?.let { runCatching { timeline.loadFromJsonObject(JSONObject(it)) } }
+    restoreMotionPathsJson(loaded.motionPathsJson)
+    restoreBehaviorsJson(loaded.behaviorsJson)
+    loaded.compositorJson?.let {
+      runCatching { compositorGraph.fromJsonObject(JSONObject(it)) }
+      _compositorRevision.value++
+    }
+    loaded.videoEditorJson?.let { videoEditorEngine.loadFromJsonString(it) }
+    camera.isCameraViewActive = false
+    camera.distance = loaded.cameraDistance
+    camera.azimuth = loaded.cameraAzimuth
+    camera.elevation = loaded.cameraElevation
+    camera.target = loaded.cameraTarget
+    camera.isOrthographic = loaded.cameraOrtho
+    poseRestMeshes.clear()
+    refreshMotionPath()
+    bumpViewport()
+    syncSimulationLoop()
+  }
+
   fun loadProject(context: Context, fileName: String, onLoaded: () -> Unit = {}) {
     viewModelScope.launch {
       _isBusy.value = true
       val res = ProjectRepository.loadProject(context, fileName)
       res.onSuccess { loaded ->
-        pushUndoSnapshot("Load ${loaded.projectName}")
-        _currentProjectName.value = loaded.projectName
-        _objects.value = loaded.objects
-        val loadedPrimaryId = loaded.selectedObjectId ?: loaded.objects.firstOrNull()?.id
-        _selectedObjectId.value = loadedPrimaryId
-        _selectedObjectIds.value = listOfNotNull(loadedPrimaryId).toSet()
-        loaded.objects.forEach { it.isSelected = (it.id == loadedPrimaryId) }
-        _worldSettings.value = loaded.worldSettings
-        _armature.value = loaded.armature
-        _selectedBoneId.value = loaded.armature?.bones?.firstOrNull { it.isSelected }?.id
-        if (loaded.sceneCameras.isNotEmpty()) {
-          _sceneCameras.value = loaded.sceneCameras
-          _activeCameraId.value = loaded.activeCameraId ?: loaded.sceneCameras.first().id
-        }
-        if (loaded.textLayers.isNotEmpty()) {
-          _textLayers.value = loaded.textLayers
-        }
-        _stickerLayers.value = loaded.stickerLayers
-        loaded.timelineJson?.let { runCatching { timeline.loadFromJsonObject(JSONObject(it)) } }
-        restoreMotionPathsJson(loaded.motionPathsJson)
-        restoreBehaviorsJson(loaded.behaviorsJson)
-        loaded.compositorJson?.let {
-          runCatching { compositorGraph.fromJsonObject(JSONObject(it)) }
-          _compositorRevision.value++
-        }
-        loaded.videoEditorJson?.let { videoEditorEngine.loadFromJsonString(it) }
-        camera.isCameraViewActive = false
-        camera.distance = loaded.cameraDistance
-        camera.azimuth = loaded.cameraAzimuth
-        camera.elevation = loaded.cameraElevation
-        camera.target = loaded.cameraTarget
-        camera.isOrthographic = loaded.cameraOrtho
-        poseRestMeshes.clear()
-        refreshMotionPath()
-        bumpViewport()
-        syncSimulationLoop()
+        applyLoadedProjectData(loaded)
         showStatus("Loaded project: ${loaded.projectName}")
         onLoaded()
       }.onFailure { err ->
@@ -6204,17 +6521,19 @@ class StudioViewModel : ViewModel(), LiveVoiceStudioDelegate {
     vfxSimClockSec = 0f
     particleSimulator.reset()
     rigidBodySimulator.reset()
-    clothSimulator.reset()
-    clothSimulator.isRunning = false
+    clothSimulator.clearCloth()
     activeClothObjectId = null
+    _hasActiveCloth.value = false
     _particlesSnapshot.value = emptyList()
     publishVfxSnapshot()
     refreshVfxCacheSummary()
     _motionPathPoints.value = emptyList()
-    _currentProjectName.value = "Scene_01"
+    val nextName = getNextUniqueProjectNameSync(excludeCurrentName = true)
+    sessionCreatedProjectNames.add(nextName)
+    _currentProjectName.value = nextName
     loadDefaultScene()
     syncSimulationLoop()
-    showStatus("New Scene created")
+    showStatus("Created fresh project: $nextName")
   }
 
   fun createProjectFromTemplate(projectName: String, template: String) {

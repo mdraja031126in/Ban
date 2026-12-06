@@ -109,6 +109,15 @@ fun EnvironmentStudioScreen(
     }
   }
 
+  val customFloorPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia()
+  ) { uri ->
+    if (uri != null) {
+      viewModel.applyFloorTextureFromUri(context, uri)
+      statusToast = "Applied custom floor grid texture"
+    }
+  }
+
   fun applyEnvironmentPreset(preset: EnvPreset) {
     selectedPreset = preset
     val next = when (preset) {
@@ -826,6 +835,46 @@ fun EnvironmentStudioScreen(
                           Text(lbl, color = palette.textPrimary, fontSize = 10.sp)
                         }
                       }
+                    }
+
+                    HorizontalDivider(color = palette.border)
+                    Text("Floor Grid Style & Custom Texture", color = palette.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                      GridStyle.entries.forEach { gs ->
+                        FilterChip(
+                          selected = worldSettings.gridStyle == gs,
+                          onClick = {
+                            viewModel.setGridStyle(gs)
+                            statusToast = "Grid: ${gs.label}"
+                          },
+                          colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = palette.accent,
+                            selectedLabelColor = palette.textOnAccent,
+                            containerColor = palette.cardBg,
+                            labelColor = palette.textPrimary
+                          ),
+                          label = { Text(gs.label, fontSize = 10.sp) },
+                          modifier = Modifier.testTag("btn_env_grid_${gs.name.lowercase()}")
+                        )
+                      }
+                    }
+                    Button(
+                      onClick = {
+                        customFloorPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                      },
+                      colors = ButtonDefaults.buttonColors(containerColor = palette.cardBg),
+                      border = BorderStroke(1.dp, palette.accent),
+                      modifier = Modifier.fillMaxWidth().height(44.dp).testTag("btn_env_import_floor_texture")
+                    ) {
+                      Icon(Icons.Default.Image, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                      Spacer(Modifier.width(6.dp))
+                      Text("Import Custom Floor Grid Texture", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    StudioSliderRow("Floor Texture Scale", worldSettings.floorTextureScale, 0.25f, 8f, unit = "x", defaultValue = 1.0f) { s ->
+                      viewModel.updateWorldSettings(worldSettings.copy(floorTextureScale = s))
+                    }
+                    StudioSliderRow("Floor Texture Opacity", worldSettings.floorTextureOpacity, 0.1f, 1f, defaultValue = 0.85f) { o ->
+                      viewModel.updateWorldSettings(worldSettings.copy(floorTextureOpacity = o))
                     }
                   }
                 }

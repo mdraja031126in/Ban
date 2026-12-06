@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
+import com.example.auth.AuthManager
 import com.example.ui.screens.ColorGradingScreen
 import com.example.ui.screens.EnvironmentStudioScreen
 import com.example.ui.screens.GameDevScreen
@@ -51,6 +52,21 @@ class MainActivity : ComponentActivity() {
 
     setContent {
       val worldSettings by viewModel.worldSettings.collectAsStateWithLifecycle()
+      val authState by AuthManager.userState.collectAsStateWithLifecycle()
+
+      LaunchedEffect(Unit) {
+        AuthManager.attemptAutoSignIn(applicationContext)
+      }
+
+      LaunchedEffect(authState.isAuthenticated, authState.uid) {
+        val uid = authState.uid
+        if (authState.isAuthenticated && !uid.isNullOrBlank()) {
+          viewModel.startCloudProjectObserver(applicationContext, uid)
+        } else {
+          viewModel.stopCloudProjectObserver()
+        }
+      }
+
       MyApplicationTheme(appThemeMode = worldSettings.appThemeMode) {
         var currentScreen by remember { mutableStateOf("studio") }
         var previousScreen by remember { mutableStateOf("studio") }

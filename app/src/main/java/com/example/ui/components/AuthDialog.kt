@@ -26,7 +26,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun AuthDialog(
   onDismiss: () -> Unit,
-  onAuthSuccess: (String) -> Unit
+  onAuthSuccess: (String) -> Unit,
+  onSignOut: (() -> Unit)? = null
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -133,7 +134,11 @@ fun AuthDialog(
 
           OutlinedButton(
             onClick = {
-              AuthManager.signOut()
+              if (onSignOut != null) {
+                onSignOut()
+              } else {
+                AuthManager.signOut(context)
+              }
               onDismiss()
             },
             border = BorderStroke(1.dp, BlenderRed.copy(alpha = 0.7f)),

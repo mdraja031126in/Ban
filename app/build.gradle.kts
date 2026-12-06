@@ -67,6 +67,7 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
+        it.forkEvery = 1
         val localJarDir = file("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
         if (localJarDir.exists() && System.getProperty("robolectric.offline") == null) {
           it.systemProperty("robolectric.offline", "true")

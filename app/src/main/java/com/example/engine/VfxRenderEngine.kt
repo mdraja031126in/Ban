@@ -143,8 +143,29 @@ object VfxRenderEngine {
       val baseWorld = worldSettings.copy(
         colorGrading = worldSettings.colorGrading.copy(enabled = false)
       )
+      val activeFireVfx = vfx.fireSmoke?.takeIf {
+        it.isRunning && it.fireEnabled && it.cells.any { c -> c.isFire }
+      }
+      val renderObjects = if (activeFireVfx != null) {
+        val flicker = 1.0f + 0.34f * sin(vfx.renderTimeSec * 15.5f) +
+          0.14f * cos(vfx.renderTimeSec * 27.3f)
+        objects + SceneObject(
+          id = "__vfx_fire_point_light",
+          name = "Fire VFX Light",
+          type = ObjectType.LIGHT,
+          transform = Transform3D(position = activeFireVfx.emitterPosition + Vec3(0f, 0.55f, 0f)),
+          light = Light3D(
+            type = LightType.POINT,
+            color = Color(0xFFFF7A1A),
+            intensity = (1.85f * activeFireVfx.fireIntensity * flicker).coerceIn(0.45f, 6.5f),
+            range = 14f
+          )
+        )
+      } else {
+        objects
+      }
       val bitmap = RasterPipeline.renderSceneToPbrBitmap(
-        objects = objects,
+        objects = renderObjects,
         camera = camera,
         worldSettings = baseWorld,
         width = width,
@@ -158,7 +179,7 @@ object VfxRenderEngine {
       val vp = camera.getProjectionMatrix(aspect) * camera.getViewMatrix()
       val eye = camera.getEyePosition()
 
-      val sceneLights = objects.filter { it.isVisible && it.type == ObjectType.LIGHT && it.light != null }
+      val sceneLights = renderObjects.filter { it.isVisible && it.type == ObjectType.LIGHT && it.light != null }
       val sunDir = RasterPipeline.computeEnvironmentSunDirection(worldSettings)
       val primaryLightPos = sceneLights.firstOrNull { it.light?.type != LightType.AMBIENT }?.transform?.position
         ?: (sunDir * 8f)
@@ -189,7 +210,7 @@ object VfxRenderEngine {
       // Volumetric 3D Smoke & Fire Cells
       vfx.fireSmoke?.let { fs ->
         if (fs.cells.isNotEmpty()) {
-          drawVolumetricFireSmokeBitmap(canvas, fs, vp, eye, width.toFloat(), height.toFloat(), primaryLightDir)
+          drawVolumetricFireSmokeBitmap(canvas, fs, vp, eye, width.toFloat(), height.toFloat(), primaryLightDir, vfx.renderTimeSec)
         }
       }
 
@@ -439,9 +460,43 @@ object VfxRenderEngine {
     eye: Vec3,
     width: Float,
     height: Float,
-    lightDir: Vec3
+    lightDir: Vec3,
+    timeSec: Float = 0f
   ) {
     val xy = FloatArray(2)
+    if (fs.fireEnabled && fs.cells.any { it.isFire }) {
+      if (vp.projectToScreen(fs.emitterPosition.x, fs.emitterPosition.y + 0.35f, fs.emitterPosition.z, width, height, xy, 0)) {
+        val gx = xy[0]
+        val gy = xy[1]
+        val dist = (eye - fs.emitterPosition).length().coerceAtLeast(1.4f)
+        val flicker = (1.0f + 0.25f * sin(timeSec * 16f) + 0.1f * cos(timeSec * 29f)).coerceIn(0.65f, 1.35f)
+        val glowR = (width * 0.36f / dist * flicker * fs.fireIntensity.coerceIn(0.6f, 1.8f)).coerceIn(36f, width * 0.45f)
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          style = Paint.Style.FILL
+          shader = RadialGradient(
+            gx, gy, glowR,
+            intArrayOf(android.graphics.Color.argb(105, 255, 145, 0), android.graphics.Color.argb(48, 255, 87, 34), 0x00FF5722),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+          )
+        }
+        canvas.drawCircle(gx, gy, glowR, glowPaint)
+
+        val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          style = Paint.Style.STROKE
+          strokeWidth = 2.4f
+        }
+        for (wave in 0 until 4) {
+          val phase = (timeSec * 2.6f + wave * 0.85f) % 1.0f
+          val wy = gy - glowR * (0.28f + phase * 0.95f)
+          val halfSpan = glowR * (0.22f + phase * 0.18f)
+          val wobble = sin(timeSec * 11f + wave * 2.1f) * 7f
+          val a = ((1f - phase) * 62f).toInt().coerceIn(8, 72)
+          shimmerPaint.color = android.graphics.Color.argb(a, 255, 195, 110)
+          canvas.drawLine(gx - halfSpan + wobble, wy, gx + halfSpan - wobble, wy - 4f * sin(timeSec * 14f + wave), shimmerPaint)
+        }
+      }
+    }
     val sorted = fs.cells.sortedByDescending { (eye - it.position).lengthSquared() }
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     val plumePath = Path()

@@ -356,6 +356,41 @@ object ProjectRepository {
     }
   }
 
+  fun serializeSceneToJsonString(
+    projectName: String,
+    objects: List<SceneObject>,
+    selectedObjectId: String?,
+    worldSettings: WorldSettings,
+    camera: Camera3D,
+    armature: Armature? = null,
+    sceneCameras: List<SceneCameraItem> = emptyList(),
+    activeCameraId: String? = null,
+    textLayers: List<TextLayer> = emptyList(),
+    stickerLayers: List<StickerLayer> = emptyList(),
+    videoEditorJson: String? = null,
+    timelineJson: String? = null,
+    motionPathsJson: String? = null,
+    behaviorsJson: String? = null,
+    compositorJson: String? = null
+  ): String = serializeScene(
+    projectName = projectName,
+    objects = objects,
+    selectedObjectId = selectedObjectId,
+    worldSettings = worldSettings,
+    camera = camera,
+    armature = armature,
+    sceneCameras = sceneCameras,
+    activeCameraId = activeCameraId,
+    textLayers = textLayers,
+    stickerLayers = stickerLayers,
+    videoEditorJson = videoEditorJson,
+    assetTextures = emptyMap(),
+    timelineJson = timelineJson,
+    motionPathsJson = motionPathsJson,
+    behaviorsJson = behaviorsJson,
+    compositorJson = compositorJson
+  ).toString()
+
   private fun serializeScene(
     projectName: String,
     objects: List<SceneObject>,
@@ -459,6 +494,10 @@ object ProjectRepository {
       put("gridSnappingEnabled", worldSettings.gridSnappingEnabled)
       put("gridSnapStep", worldSettings.gridSnapStep.toDouble())
       put("showGroundPlane", worldSettings.showGroundPlane)
+      put("gridStyle", worldSettings.gridStyle.name)
+      put("customFloorTextureId", worldSettings.customFloorTextureId ?: "")
+      put("floorTextureScale", worldSettings.floorTextureScale.toDouble())
+      put("floorTextureOpacity", worldSettings.floorTextureOpacity.toDouble())
       put("overlays", JSONObject().apply {
         val o = worldSettings.overlays
         put("showArmature", o.showArmature)
@@ -551,7 +590,24 @@ object ProjectRepository {
     try {
       val file = File(getProjectsDir(context), fileName)
       if (!file.exists()) return@withContext Result.failure(IllegalArgumentException("Project file not found"))
-      val root = JSONObject(file.readText())
+      val assetsDirHint = when {
+        fileName == AUTOSAVE_FILE -> File(getProjectsDir(context), "_autosave_assets")
+        file.parentFile?.name != "projects" -> File(file.parentFile, "assets")
+        else -> null
+      }
+      deserializeSceneFromJsonString(context, file.readText(), assetsDirHint)
+    } catch (e: Throwable) {
+      Result.failure(e)
+    }
+  }
+
+  fun deserializeSceneFromJsonString(
+    context: Context?,
+    rawJson: String,
+    assetsDirHint: File? = null
+  ): Result<LoadedProjectData> {
+    return try {
+      val root = JSONObject(rawJson)
       val projectName = root.optString("projectName", "Loaded Scene")
       val selectedId = root.optString("selectedObjectId").ifBlank { null }
 
@@ -671,7 +727,13 @@ object ProjectRepository {
           gridShowOrtho = worldJson.optBoolean("gridShowOrtho", true),
           gridSnappingEnabled = worldJson.optBoolean("gridSnappingEnabled", false),
           gridSnapStep = worldJson.optDouble("gridSnapStep", 0.5).toFloat().coerceIn(0.05f, 5f),
-          showGroundPlane = worldJson.optBoolean("showGroundPlane", true)
+          showGroundPlane = worldJson.optBoolean("showGroundPlane", true),
+          gridStyle = runCatching {
+            GridStyle.valueOf(worldJson.optString("gridStyle", GridStyle.STANDARD.name))
+          }.getOrDefault(GridStyle.STANDARD),
+          customFloorTextureId = worldJson.optString("customFloorTextureId").ifBlank { null },
+          floorTextureScale = worldJson.optDouble("floorTextureScale", 1.0).toFloat().coerceIn(0.1f, 16f),
+          floorTextureOpacity = worldJson.optDouble("floorTextureOpacity", 0.85).toFloat().coerceIn(0.1f, 1f)
         )
       } else {
         WorldSettings()
@@ -693,13 +755,11 @@ object ProjectRepository {
           if (k.isNotBlank() && v.isNotBlank()) texManifest[k] = v
         }
       }
-      val assetsDir = when {
-        fileName == AUTOSAVE_FILE -> File(getProjectsDir(context), "_autosave_assets")
-        file.parentFile?.name != "projects" -> File(file.parentFile, "assets")
-        else -> getProjectAssetsDir(context, projectName)
+      if (context != null) {
+        val assetsDir = assetsDirHint ?: getProjectAssetsDir(context, projectName)
+        val expectedIds = TextureManager.collectReferencedTextureIds(loadedObjects, world)
+        TextureManager.restoreProjectTextures(assetsDir, texManifest, expectedIds)
       }
-      val expectedIds = TextureManager.collectReferencedTextureIds(loadedObjects, world)
-      TextureManager.restoreProjectTextures(assetsDir, texManifest, expectedIds)
 
       val armJson = root.optJSONObject("armature")
       val loadedArmature = if (armJson != null) {

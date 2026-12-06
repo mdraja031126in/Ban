@@ -1,0 +1,61 @@
+{
+  "entities": {
+    "CloudProjectRecord": {
+      "title": "CloudProjectRecord",
+      "description": "Cloud-synced 3D scene project stored under a signed-in creator's workspace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique document slug/ID for the project."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Human-readable project name."
+        },
+        "objectCount": {
+          "type": "integer",
+          "description": "Number of scene objects stored in the project."
+        },
+        "totalFaces": {
+          "type": "integer",
+          "description": "Total polygon face count across all meshes."
+        },
+        "sceneJson": {
+          "type": "string",
+          "description": "Serialized IN3D scene JSON payload."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud project was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud project was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "projectName",
+        "objectCount",
+        "totalFaces",
+        "sceneJson"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/CloudProjectRecord"
+      },
+      "description": "Private cloud-saved 3D scenes owned exclusively by userId."
+    }
+  }
+}

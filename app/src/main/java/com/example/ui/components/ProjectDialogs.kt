@@ -98,9 +98,19 @@ fun LoadProjectDialog(
   onTogglePin: ((ProjectMetadataEntity) -> Unit)? = null,
   onRefresh: (() -> Unit)? = null,
   selectedFileName: String? = null,
+  cloudProjects: List<com.example.io.CloudProjectRecord> = emptyList(),
+  isCloudAuthenticated: Boolean = false,
+  isCloudSyncing: Boolean = false,
+  cloudSyncError: String? = null,
+  onLoadCloudProject: ((com.example.io.CloudProjectRecord) -> Unit)? = null,
+  onDeleteCloudProject: ((com.example.io.CloudProjectRecord) -> Unit)? = null,
+  onSyncCurrentToCloud: (() -> Unit)? = null,
+  onOpenAuth: (() -> Unit)? = null,
   onDismiss: () -> Unit
 ) {
   val palette = LocalStudioPalette.current
+  var showCloudTab by remember { mutableStateOf(false) }
+
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -112,7 +122,7 @@ fun LoadProjectDialog(
       modifier = Modifier
         .fillMaxWidth(0.94f)
         .widthIn(max = 620.dp)
-        .heightIn(max = 620.dp)
+        .heightIn(max = 640.dp)
         .testTag("dialog_load_project")
     ) {
       Column(
@@ -130,7 +140,7 @@ fun LoadProjectDialog(
             Icon(Icons.Default.FolderOpen, contentDescription = null, tint = palette.accent)
             Spacer(Modifier.width(8.dp))
             Text(
-              text = "Saved 3D Projects (Room DB)",
+              text = if (showCloudTab) "Cloud Synced Projects" else "Saved 3D Projects (Room DB)",
               color = palette.textPrimary,
               fontSize = 16.sp,
               fontWeight = FontWeight.Bold
@@ -146,17 +156,159 @@ fun LoadProjectDialog(
           }
         }
 
-        RoomSavedProjectsPanel(
-          projects = projects,
-          onSelectProject = onLoadProject,
-          onDeleteProject = onDeleteProject,
-          onTogglePin = onTogglePin,
-          onRefresh = onRefresh,
-          selectedFileName = selectedFileName,
-          title = "3D Project Library",
+        Row(
           modifier = Modifier.fillMaxWidth(),
-          listModifier = Modifier.heightIn(min = 160.dp, max = 360.dp)
-        )
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          FilterChip(
+            selected = !showCloudTab,
+            onClick = { showCloudTab = false },
+            label = { Text("Local (${projects.size})", fontSize = 12.sp) },
+            modifier = Modifier.testTag("tab_projects_local")
+          )
+          FilterChip(
+            selected = showCloudTab,
+            onClick = { showCloudTab = true },
+            label = { Text("Cloud Sync (${cloudProjects.size})", fontSize = 12.sp) },
+            modifier = Modifier.testTag("tab_projects_cloud")
+          )
+          Spacer(Modifier.weight(1f))
+          if (showCloudTab && isCloudAuthenticated && onSyncCurrentToCloud != null) {
+            Button(
+              onClick = onSyncCurrentToCloud,
+              enabled = !isCloudSyncing,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = palette.accent,
+                contentColor = palette.textOnAccent
+              ),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier.height(36.dp).testTag("btn_sync_project_cloud")
+            ) {
+              Text(if (isCloudSyncing) "Syncing..." else "Sync Current", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+
+        if (!showCloudTab) {
+          RoomSavedProjectsPanel(
+            projects = projects,
+            onSelectProject = onLoadProject,
+            onDeleteProject = onDeleteProject,
+            onTogglePin = onTogglePin,
+            onRefresh = onRefresh,
+            selectedFileName = selectedFileName,
+            title = "3D Project Library",
+            modifier = Modifier.fillMaxWidth(),
+            listModifier = Modifier.heightIn(min = 160.dp, max = 360.dp)
+          )
+        } else {
+          if (!isCloudAuthenticated) {
+            Surface(
+              color = palette.cardBg,
+              shape = RoundedCornerShape(10.dp),
+              border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                Text(
+                  "Sign in with Google to back up and load your 3D scenes across devices.",
+                  color = palette.textSecondary,
+                  fontSize = 12.sp
+                )
+                if (onOpenAuth != null) {
+                  Button(
+                    onClick = onOpenAuth,
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = palette.accent,
+                      contentColor = palette.textOnAccent
+                    ),
+                    modifier = Modifier.height(44.dp).testTag("btn_cloud_sign_in")
+                  ) {
+                    Text("Sign in with Google", fontWeight = FontWeight.Bold)
+                  }
+                }
+              }
+            }
+          } else {
+            if (!cloudSyncError.isNullOrBlank()) {
+              Text(cloudSyncError, color = com.example.ui.theme.BlenderRed, fontSize = 11.sp)
+            }
+            if (cloudProjects.isEmpty()) {
+              Surface(
+                color = palette.cardBg,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Text(
+                  "No cloud projects yet. Tap 'Sync Current' above to upload the open scene.",
+                  color = palette.textSecondary,
+                  fontSize = 12.sp,
+                  modifier = Modifier.padding(16.dp)
+                )
+              }
+            } else {
+              androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 160.dp, max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                items(cloudProjects.size) { idx ->
+                  val record = cloudProjects[idx]
+                  Surface(
+                    color = palette.cardBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(12.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(record.projectName, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                          "${record.objectCount} objects • ${record.totalFaces} faces",
+                          color = palette.textSecondary,
+                          fontSize = 11.sp
+                        )
+                      }
+                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onDeleteCloudProject != null) {
+                          OutlinedButton(
+                            onClick = { onDeleteCloudProject(record) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(36.dp)
+                          ) {
+                            Text("Delete", color = com.example.ui.theme.BlenderRed, fontSize = 11.sp)
+                          }
+                        }
+                        if (onLoadCloudProject != null) {
+                          Button(
+                            onClick = { onLoadCloudProject(record) },
+                            colors = ButtonDefaults.buttonColors(
+                              containerColor = palette.accent,
+                              contentColor = palette.textOnAccent
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(36.dp)
+                          ) {
+                            Text("Load", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

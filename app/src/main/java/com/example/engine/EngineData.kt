@@ -157,6 +157,14 @@ enum class ViewportQualityPreset(val label: String) {
   ULTRA("Ultra")
 }
 
+enum class GridStyle(val label: String) {
+  STANDARD("Standard"),
+  TECHNICAL_DRAFTING("Drafting"),
+  BLUEPRINT("Blueprint"),
+  RADIAL("Radial"),
+  CUSTOM_TEXTURE("Custom Image")
+}
+
 enum class AppThemeMode(val label: String) {
   BLENDER_DARK("Blender Dark"),
   MIDNIGHT_BLUE("Midnight Slate"),
@@ -423,7 +431,11 @@ data class WorldSettings(
   val gridShowOrtho: Boolean = true,
   val gridSnappingEnabled: Boolean = false,
   val gridSnapStep: Float = 0.5f,
-  val showGroundPlane: Boolean = true
+  val showGroundPlane: Boolean = true,
+  val gridStyle: GridStyle = GridStyle.STANDARD,
+  val customFloorTextureId: String? = null,
+  val floorTextureScale: Float = 1.0f,
+  val floorTextureOpacity: Float = 0.85f
 )
 
 data class PerformanceStats(

@@ -1,9 +1,14 @@
 package com.example.engine
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Paint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import com.example.model3d.Mat4
 import com.example.model3d.Vec3
 import com.example.ui.theme.AxisBlueZ
@@ -193,9 +198,46 @@ object InfiniteGridRenderer {
       GridPlane.ZY_SIDE -> center.y
     }
 
-    // Subtle ground horizon disk hint (only on XZ floor when enabled & perspective)
-    if (plane == GridPlane.XZ_FLOOR && worldSettings.showGroundPlane) {
+    val gridStyle = worldSettings.gridStyle
+    val customFloorBitmap = if (gridStyle == GridStyle.CUSTOM_TEXTURE && plane == GridPlane.XZ_FLOOR) {
+      TextureManager.getBitmapForTextureId(worldSettings.customFloorTextureId)
+    } else {
+      null
+    }
+
+    // Subtle ground horizon disk hint or Blueprint solid backdrop (only on XZ floor)
+    if (plane == GridPlane.XZ_FLOOR && (worldSettings.showGroundPlane || gridStyle == GridStyle.BLUEPRINT)) {
       drawGroundPlaneHint(vp, center.x, center.z, span * 0.65f, width, height, worldSettings, lineScratch)
+    }
+
+    // Perspective-mapped custom floor texture tiles
+    if (customFloorBitmap != null && !customFloorBitmap.isRecycled) {
+      drawCustomFloorTextureTiles(
+        bitmap = customFloorBitmap,
+        vp = vp,
+        cx = center.x,
+        cz = center.z,
+        tileSize = (worldSettings.gridUnitSize * worldSettings.floorTextureScale).coerceIn(0.4f, 40f),
+        opacity = worldSettings.floorTextureOpacity.coerceIn(0.05f, 1f),
+        width = width,
+        height = height,
+        scratch = lineScratch
+      )
+    }
+
+    // Radial polar grid mode
+    if (gridStyle == GridStyle.RADIAL) {
+      drawRadialPolarGrid(
+        plane = plane,
+        vp = vp,
+        lod = lod,
+        masterOpacity = masterOpacity,
+        majorColor = worldSettings.gridMajorColor,
+        minorColor = worldSettings.gridMinorColor,
+        width = width,
+        height = height,
+        scratch = lineScratch
+      )
     }
 
     val minIdxU = ceil(((cU - span) / step).toDouble()).toInt()
@@ -208,8 +250,21 @@ object InfiniteGridRenderer {
     val countV = (maxIdxV - minIdxV + 1).coerceAtLeast(1)
     val stride = max(1, max(countU, countV) / 90)
 
-    val majorCol = worldSettings.gridMajorColor
-    val minorCol = worldSettings.gridMinorColor
+    val majorCol = when (gridStyle) {
+      GridStyle.BLUEPRINT -> Color(0xFF7DD3FC)
+      GridStyle.TECHNICAL_DRAFTING -> Color(0xFF94A3B8)
+      else -> worldSettings.gridMajorColor
+    }
+    val minorCol = when (gridStyle) {
+      GridStyle.BLUEPRINT -> Color(0xFF2563EB)
+      GridStyle.TECHNICAL_DRAFTING -> Color(0xFF475569)
+      else -> worldSettings.gridMinorColor
+    }
+    val lineOpacityScale = when {
+      gridStyle == GridStyle.RADIAL -> 0.28f
+      customFloorBitmap != null -> 0.30f
+      else -> 1f
+    }
 
     fun radialFade(coord: Float, anchor: Float): Float {
       val norm = (abs(coord - anchor) / span).coerceIn(0f, 1f)
@@ -230,10 +285,10 @@ object InfiniteGridRenderer {
       }
       if (!(isAxis && worldSettings.gridShowAxes)) {
         val fade = radialFade(u, cU)
-        val baseAlpha = when {
+        val baseAlpha = (when {
           isMajor -> masterOpacity * 0.85f * fade
           else -> masterOpacity * 0.42f * lod.minorBlend * fade
-        }.coerceIn(0f, 1f)
+        } * lineOpacityScale).coerceIn(0f, 1f)
         if (baseAlpha > 0.015f) {
           val baseColor = if (isMajor) majorCol else minorCol
           val strokeW = if (isMajor) 1.35f else 0.8f
@@ -275,10 +330,10 @@ object InfiniteGridRenderer {
       }
       if (!(isAxis && worldSettings.gridShowAxes)) {
         val fade = radialFade(v, cV)
-        val baseAlpha = when {
+        val baseAlpha = (when {
           isMajor -> masterOpacity * 0.85f * fade
           else -> masterOpacity * 0.42f * lod.minorBlend * fade
-        }.coerceIn(0f, 1f)
+        } * lineOpacityScale).coerceIn(0f, 1f)
         if (baseAlpha > 0.015f) {
           val baseColor = if (isMajor) majorCol else minorCol
           val strokeW = if (isMajor) 1.35f else 0.8f
@@ -307,6 +362,35 @@ object InfiniteGridRenderer {
         }
       }
       iv++
+    }
+
+    // Technical Drafting crosshairs at major intersections
+    if (gridStyle == GridStyle.TECHNICAL_DRAFTING) {
+      val majorStep = lod.majorStep
+      val minMJ = ceil(((cU - span * 0.5f) / majorStep).toDouble()).toInt()
+      val maxMJ = floor(((cU + span * 0.5f) / majorStep).toDouble()).toInt()
+      val minMK = ceil(((cV - span * 0.5f) / majorStep).toDouble()).toInt()
+      val maxMK = floor(((cV + span * 0.5f) / majorStep).toDouble()).toInt()
+      val crossCol = Color(0xFF38BDF8).copy(alpha = (masterOpacity * 0.72f).coerceIn(0.2f, 0.85f))
+      for (mj in minMJ..maxMJ) {
+        for (mk in minMK..maxMK) {
+          val wx = if (plane == GridPlane.ZY_SIDE) 0f else mj * majorStep
+          val wy = if (plane == GridPlane.XZ_FLOOR) 0f else mk * majorStep
+          val wz = when (plane) {
+            GridPlane.XZ_FLOOR -> mk * majorStep
+            GridPlane.XY_FRONT -> 0f
+            GridPlane.ZY_SIDE -> mj * majorStep
+          }
+          if (vp.projectToScreen(wx, wy, wz, width, height, lineScratch, 0)) {
+            val px = lineScratch[0]
+            val py = lineScratch[1]
+            if (px in -8f..(width + 8f) && py in -8f..(height + 8f)) {
+              drawLine(crossCol, Offset(px - 3.5f, py), Offset(px + 3.5f, py), strokeWidth = 1.1f)
+              drawLine(crossCol, Offset(px, py - 3.5f), Offset(px, py + 3.5f), strokeWidth = 1.1f)
+            }
+          }
+        }
+      }
     }
 
     // World X / Y / Z Axis lines & Origin Marker
@@ -429,13 +513,124 @@ object InfiniteGridRenderer {
       for (i in 1 until proj.size) lineTo(proj[i].sx, proj[i].sy)
       close()
     }
-    val tint = if (worldSettings.appThemeMode == AppThemeMode.STUDIO_LIGHT ||
-      worldSettings.appThemeMode == AppThemeMode.MONOCHROME_WHITE
-    ) {
-      Color(0x14000000)
-    } else {
-      Color(0x1A1E2430)
+    val tint = when {
+      worldSettings.gridStyle == GridStyle.BLUEPRINT -> Color(0xD80A1D3D)
+      worldSettings.appThemeMode == AppThemeMode.STUDIO_LIGHT ||
+        worldSettings.appThemeMode == AppThemeMode.MONOCHROME_WHITE -> Color(0x14000000)
+      else -> Color(0x1A1E2430)
     }
     drawPath(path, tint)
+  }
+
+  private fun DrawScope.drawRadialPolarGrid(
+    plane: GridPlane,
+    vp: Mat4,
+    lod: GridLodSpec,
+    masterOpacity: Float,
+    majorColor: Color,
+    minorColor: Color,
+    width: Float,
+    height: Float,
+    scratch: FloatArray
+  ) {
+    val ringStep = lod.majorStep.coerceAtLeast(0.5f)
+    val ringCount = 10
+    val segs = 40
+    for (ring in 1..ringCount) {
+      val r = ring * ringStep
+      val alpha = (masterOpacity * (1f - ring / (ringCount + 2f)) * 0.78f).coerceIn(0.05f, 0.85f)
+      val col = (if (ring % 2 == 0) majorColor else minorColor).copy(alpha = alpha)
+      val stroke = if (ring % 2 == 0) 1.4f else 0.9f
+      for (s in 0 until segs) {
+        val a0 = (s.toFloat() / segs) * (2f * Math.PI.toFloat())
+        val a1 = ((s + 1).toFloat() / segs) * (2f * Math.PI.toFloat())
+        val c0 = cos(a0) * r
+        val s0 = sin(a0) * r
+        val c1 = cos(a1) * r
+        val s1 = sin(a1) * r
+        val ok = when (plane) {
+          GridPlane.XZ_FLOOR -> clipAndProjectLine(vp, c0, 0f, s0, c1, 0f, s1, width, height, scratch)
+          GridPlane.XY_FRONT -> clipAndProjectLine(vp, c0, s0, 0f, c1, s1, 0f, width, height, scratch)
+          GridPlane.ZY_SIDE -> clipAndProjectLine(vp, 0f, s0, c0, 0f, s1, c1, width, height, scratch)
+        }
+        if (ok) {
+          drawLine(col, Offset(scratch[0], scratch[1]), Offset(scratch[2], scratch[3]), strokeWidth = stroke)
+        }
+      }
+    }
+    val maxR = ringCount * ringStep
+    val spokeCol = majorColor.copy(alpha = (masterOpacity * 0.45f).coerceIn(0.08f, 0.65f))
+    for (k in 0 until 12) {
+      val ang = (k * 30.0 * Math.PI / 180.0).toFloat()
+      val dx = cos(ang) * maxR
+      val dz = sin(ang) * maxR
+      val ok = when (plane) {
+        GridPlane.XZ_FLOOR -> clipAndProjectLine(vp, 0f, 0f, 0f, dx, 0f, dz, width, height, scratch)
+        GridPlane.XY_FRONT -> clipAndProjectLine(vp, 0f, 0f, 0f, dx, dz, 0f, width, height, scratch)
+        GridPlane.ZY_SIDE -> clipAndProjectLine(vp, 0f, 0f, 0f, 0f, dz, dx, width, height, scratch)
+      }
+      if (ok) {
+        drawLine(spokeCol, Offset(scratch[0], scratch[1]), Offset(scratch[2], scratch[3]), strokeWidth = 1.0f)
+      }
+    }
+  }
+
+  private fun DrawScope.drawCustomFloorTextureTiles(
+    bitmap: Bitmap,
+    vp: Mat4,
+    cx: Float,
+    cz: Float,
+    tileSize: Float,
+    opacity: Float,
+    width: Float,
+    height: Float,
+    scratch: FloatArray
+  ) {
+    val bw = bitmap.width.toFloat().coerceAtLeast(1f)
+    val bh = bitmap.height.toFloat().coerceAtLeast(1f)
+    val srcPts = floatArrayOf(0f, 0f, bw, 0f, bw, bh, 0f, bh)
+    val dstPts = FloatArray(8)
+    val matrix = Matrix()
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+    val centerTileX = floor((cx / tileSize).toDouble()).toInt()
+    val centerTileZ = floor((cz / tileSize).toDouble()).toInt()
+    val tileRadius = 5
+
+    drawIntoCanvas { canvas ->
+      val native = canvas.nativeCanvas
+      for (tx in (centerTileX - tileRadius)..(centerTileX + tileRadius)) {
+        for (tz in (centerTileZ - tileRadius)..(centerTileZ + tileRadius)) {
+          val x0 = tx * tileSize
+          val x1 = x0 + tileSize
+          val z0 = tz * tileSize
+          val z1 = z0 + tileSize
+          if (!vp.projectToScreen(x0, -0.001f, z0, width, height, scratch, 0)) continue
+          dstPts[0] = scratch[0]; dstPts[1] = scratch[1]
+          if (!vp.projectToScreen(x1, -0.001f, z0, width, height, scratch, 0)) continue
+          dstPts[2] = scratch[0]; dstPts[3] = scratch[1]
+          if (!vp.projectToScreen(x1, -0.001f, z1, width, height, scratch, 0)) continue
+          dstPts[4] = scratch[0]; dstPts[5] = scratch[1]
+          if (!vp.projectToScreen(x0, -0.001f, z1, width, height, scratch, 0)) continue
+          dstPts[6] = scratch[0]; dstPts[7] = scratch[1]
+
+          val minX = min(min(dstPts[0], dstPts[2]), min(dstPts[4], dstPts[6]))
+          val maxX = max(max(dstPts[0], dstPts[2]), max(dstPts[4], dstPts[6]))
+          val minY = min(min(dstPts[1], dstPts[3]), min(dstPts[5], dstPts[7]))
+          val maxY = max(max(dstPts[1], dstPts[3]), max(dstPts[5], dstPts[7]))
+          if (maxX < 0f || minX > width || maxY < 0f || minY > height) continue
+          if ((maxX - minX) < 1.5f && (maxY - minY) < 1.5f) continue
+
+          val distNorm = (sqrt(((x0 + tileSize * 0.5f - cx) * (x0 + tileSize * 0.5f - cx) +
+            (z0 + tileSize * 0.5f - cz) * (z0 + tileSize * 0.5f - cz)).toDouble()).toFloat() /
+            ((tileRadius + 1) * tileSize)).coerceIn(0f, 1f)
+          val tileAlpha = ((1f - distNorm * distNorm) * opacity * 255f).toInt().coerceIn(8, 255)
+          paint.alpha = tileAlpha
+          if (matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)) {
+            native.drawBitmap(bitmap, matrix, paint)
+          }
+        }
+      }
+    }
   }
 }

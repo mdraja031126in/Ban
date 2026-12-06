@@ -367,7 +367,7 @@ fun ViewportCanvas(
 
           // 2. Hit-test Gizmo on POINTER DOWN so dragging works in one fluid motion
           if (gizmoOrigin != null && mode != ObjectMode.SCULPT && gMode != GizmoMode.SELECT) {
-            activeGizmoAxis = hitTestGizmoAxis(firstDown.position, gizmoOrigin, vp, w, h)
+            activeGizmoAxis = hitTestGizmoAxis(firstDown.position, gizmoOrigin, vp, w, h, gMode)
           } else {
             activeGizmoAxis = GizmoAxis.NONE
           }
@@ -928,8 +928,30 @@ fun ViewportCanvas(
 
     val fastShading = quality == QualityMode.LOW_POLY || worldSettings.previewQualityLevel == 0
     val sceneLights = objects.filter { it.isVisible && it.type == ObjectType.LIGHT && it.light != null }
+    val activeFireVfx = vfxSnapshot.fireSmoke?.takeIf {
+      it.isRunning && it.fireEnabled && it.cells.any { c -> c.isFire }
+    }
+    val effectiveLights = if (activeFireVfx != null) {
+      val fireFlicker = 1.0f + 0.34f * sin(vfxSnapshot.renderTimeSec * 15.5f) +
+        0.14f * kotlin.math.cos(vfxSnapshot.renderTimeSec * 27.3f)
+      val fireLightObj = SceneObject(
+        id = "__vfx_fire_point_light",
+        name = "Fire VFX Light",
+        type = ObjectType.LIGHT,
+        transform = Transform3D(position = activeFireVfx.emitterPosition + Vec3(0f, 0.55f, 0f)),
+        light = Light3D(
+          type = LightType.POINT,
+          color = Color(0xFFFF7A1A),
+          intensity = (1.85f * activeFireVfx.fireIntensity * fireFlicker).coerceIn(0.45f, 6.5f),
+          range = 14f
+        )
+      )
+      sceneLights + fireLightObj
+    } else {
+      sceneLights
+    }
     val sunDir = RasterPipeline.computeEnvironmentSunDirection(worldSettings)
-    val primaryLightPos = sceneLights.firstOrNull { it.light?.type != LightType.AMBIENT }?.transform?.position
+    val primaryLightPos = effectiveLights.firstOrNull { it.light?.type != LightType.AMBIENT }?.transform?.position
       ?: (sunDir * 8f)
 
     // Use high-precision per-pixel Z-buffered PBR rasterizer in FINAL_RENDER / idle RENDERED high-quality mode
@@ -1005,7 +1027,7 @@ fun ViewportCanvas(
           eyePos = eyePos,
           shading = shadingMode,
           material = obj.material,
-          sceneLights = sceneLights,
+          sceneLights = effectiveLights,
           worldSettings = worldSettings,
           vfxSnapshot = vfxSnapshot,
           isWaterObj = (obj.id == vfxSnapshot.fluidWater?.targetObjectId || obj.material.shaderType == ShaderType.WATER),
@@ -1084,7 +1106,16 @@ fun ViewportCanvas(
     // Volumetric 3D Fire & Smoke Simulation
     vfxSnapshot.fireSmoke?.let { fs ->
       if (fs.cells.isNotEmpty()) {
-        drawViewportFireSmoke(fs, vpMatrix, eyePos, primaryLightPos.normalize(), w, h, scratch.pointScratch)
+        drawViewportFireSmoke(
+          fs = fs,
+          vp = vpMatrix,
+          eye = eyePos,
+          lightDir = primaryLightPos.normalize(),
+          timeSec = vfxSnapshot.renderTimeSec,
+          w = w,
+          h = h,
+          xy = scratch.pointScratch
+        )
       }
     }
 
@@ -1265,7 +1296,8 @@ private fun hitTestGizmoAxis(
   objPos: Vec3,
   vpMatrix: Mat4,
   width: Float,
-  height: Float
+  height: Float,
+  gizmoMode: GizmoMode = GizmoMode.TRANSLATE
 ): GizmoAxis {
   val oXY = FloatArray(2)
   val eXY = FloatArray(2)
@@ -1273,15 +1305,33 @@ private fun hitTestGizmoAxis(
   val origin = Offset(oXY[0], oXY[1])
   if ((tap - origin).getDistance() < 34f) return GizmoAxis.CENTER
 
-  if (vpMatrix.projectToScreen(objPos.x + 1.2f, objPos.y, objPos.z, width, height, eXY, 0)) {
-    if (distanceToSegment(tap, origin, Offset(eXY[0], eXY[1])) < 32f) return GizmoAxis.X
+  val pX = if (vpMatrix.projectToScreen(objPos.x + 1.2f, objPos.y, objPos.z, width, height, eXY, 0)) Offset(eXY[0], eXY[1]) else null
+  val pY = if (vpMatrix.projectToScreen(objPos.x, objPos.y + 1.2f, objPos.z, width, height, eXY, 0)) Offset(eXY[0], eXY[1]) else null
+  val pZ = if (vpMatrix.projectToScreen(objPos.x, objPos.y, objPos.z + 1.2f, width, height, eXY, 0)) Offset(eXY[0], eXY[1]) else null
+
+  if (gizmoMode == GizmoMode.SCALE) {
+    if (pX != null && pY != null) {
+      val cornerXY = Offset((pX.x + pY.x) * 0.5f, (pX.y + pY.y) * 0.5f)
+      if ((tap - cornerXY).getDistance() < 28f) return GizmoAxis.CENTER
+      val outerCorner = Offset(
+        origin.x + (pX.x - origin.x + pY.x - origin.x) * 0.68f,
+        origin.y + (pX.y - origin.y + pY.y - origin.y) * 0.68f
+      )
+      if ((tap - outerCorner).getDistance() < 28f) return GizmoAxis.CENTER
+    }
+    if (pX != null && pZ != null) {
+      val cornerXZ = Offset((pX.x + pZ.x) * 0.5f, (pX.y + pZ.y) * 0.5f)
+      if ((tap - cornerXZ).getDistance() < 28f) return GizmoAxis.CENTER
+    }
+    if (pY != null && pZ != null) {
+      val cornerYZ = Offset((pY.x + pZ.x) * 0.5f, (pY.y + pZ.y) * 0.5f)
+      if ((tap - cornerYZ).getDistance() < 28f) return GizmoAxis.CENTER
+    }
   }
-  if (vpMatrix.projectToScreen(objPos.x, objPos.y + 1.2f, objPos.z, width, height, eXY, 0)) {
-    if (distanceToSegment(tap, origin, Offset(eXY[0], eXY[1])) < 32f) return GizmoAxis.Y
-  }
-  if (vpMatrix.projectToScreen(objPos.x, objPos.y, objPos.z + 1.2f, width, height, eXY, 0)) {
-    if (distanceToSegment(tap, origin, Offset(eXY[0], eXY[1])) < 32f) return GizmoAxis.Z
-  }
+
+  if (pX != null && distanceToSegment(tap, origin, pX) < 32f) return GizmoAxis.X
+  if (pY != null && distanceToSegment(tap, origin, pY) < 32f) return GizmoAxis.Y
+  if (pZ != null && distanceToSegment(tap, origin, pZ) < 32f) return GizmoAxis.Z
   return GizmoAxis.NONE
 }
 
@@ -2359,18 +2409,48 @@ private fun DrawScope.drawTransformGizmo(
       if (endZ != null) drawLine(AxisBlueZ, origin, endZ, strokeWidth = if (activeAxis == GizmoAxis.Z) 6.5f else strokeW)
     }
     GizmoMode.SCALE -> {
-      drawCircle(if (activeAxis == GizmoAxis.CENTER) BlenderOrange else Color.White, 8f, origin)
+      val centerCol = if (activeAxis == GizmoAxis.CENTER) BlenderOrange else BlenderYellow
+      drawCircle(centerCol.copy(alpha = 0.25f), 22f, origin, style = Stroke(width = 1.6f))
+      drawCircle(if (activeAxis == GizmoAxis.CENTER) BlenderOrange else Color.White, 8.5f, origin)
       if (endX != null) {
         drawLine(AxisRedX, origin, endX, strokeWidth = if (activeAxis == GizmoAxis.X) 6.5f else strokeW)
-        drawRect(AxisRedX, topLeft = endX - Offset(6f, 6f), size = Size(12f, 12f))
+        drawRect(AxisRedX, topLeft = endX - Offset(6.5f, 6.5f), size = Size(13f, 13f))
       }
       if (endY != null) {
         drawLine(AxisGreenY, origin, endY, strokeWidth = if (activeAxis == GizmoAxis.Y) 6.5f else strokeW)
-        drawRect(AxisGreenY, topLeft = endY - Offset(6f, 6f), size = Size(12f, 12f))
+        drawRect(AxisGreenY, topLeft = endY - Offset(6.5f, 6.5f), size = Size(13f, 13f))
       }
       if (endZ != null) {
         drawLine(AxisBlueZ, origin, endZ, strokeWidth = if (activeAxis == GizmoAxis.Z) 6.5f else strokeW)
-        drawRect(AxisBlueZ, topLeft = endZ - Offset(6f, 6f), size = Size(12f, 12f))
+        drawRect(AxisBlueZ, topLeft = endZ - Offset(6.5f, 6.5f), size = Size(13f, 13f))
+      }
+      fun drawCornerDiamond(pt: Offset, radius: Float = 7.5f) {
+        val dPath = Path().apply {
+          moveTo(pt.x, pt.y - radius)
+          lineTo(pt.x + radius, pt.y)
+          lineTo(pt.x, pt.y + radius)
+          lineTo(pt.x - radius, pt.y)
+          close()
+        }
+        drawPath(dPath, centerCol.copy(alpha = 0.85f))
+        drawPath(dPath, Color.White, style = Stroke(width = 1.4f))
+      }
+      if (endX != null && endY != null) {
+        val cornerXY = Offset((endX.x + endY.x) * 0.5f, (endX.y + endY.y) * 0.5f)
+        val outerCorner = Offset(
+          origin.x + (endX.x - origin.x + endY.x - origin.x) * 0.68f,
+          origin.y + (endX.y - origin.y + endY.y - origin.y) * 0.68f
+        )
+        drawLine(centerCol.copy(alpha = 0.55f), endX, outerCorner, strokeWidth = 1.5f)
+        drawLine(centerCol.copy(alpha = 0.55f), endY, outerCorner, strokeWidth = 1.5f)
+        drawCornerDiamond(cornerXY, 6.5f)
+        drawCornerDiamond(outerCorner, 8.5f)
+      }
+      if (endX != null && endZ != null) {
+        drawCornerDiamond(Offset((endX.x + endZ.x) * 0.5f, (endX.y + endZ.y) * 0.5f), 6.5f)
+      }
+      if (endY != null && endZ != null) {
+        drawCornerDiamond(Offset((endY.x + endZ.x) * 0.5f, (endY.y + endZ.y) * 0.5f), 6.5f)
       }
     }
     else -> {}
@@ -2540,12 +2620,48 @@ private fun DrawScope.drawViewportFireSmoke(
   vp: Mat4,
   eye: Vec3,
   lightDir: Vec3,
+  timeSec: Float,
   w: Float,
   h: Float,
   xy: FloatArray
 ) {
   val sorted = fs.cells.sortedByDescending { (eye - it.position).lengthSquared() }
   val smokeBase = fs.smokeBaseColor()
+  if (fs.fireEnabled && fs.cells.any { it.isFire }) {
+    if (vp.projectToScreen(fs.emitterPosition.x, fs.emitterPosition.y + 0.35f, fs.emitterPosition.z, w, h, xy, 0)) {
+      val gx = xy[0]
+      val gy = xy[1]
+      val dist = (eye - fs.emitterPosition).length().coerceAtLeast(1.4f)
+      val flicker = (1.0f + 0.25f * sin(timeSec * 16f) + 0.1f * kotlin.math.cos(timeSec * 29f)).coerceIn(0.65f, 1.35f)
+      val glowRadius = (w * 0.36f / dist * flicker * fs.fireIntensity.coerceIn(0.6f, 1.8f)).coerceIn(36f, w * 0.45f)
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(
+            Color(0x66FF9100),
+            Color(0x33FF5722),
+            Color.Transparent
+          ),
+          center = Offset(gx, gy),
+          radius = glowRadius
+        ),
+        radius = glowRadius,
+        center = Offset(gx, gy)
+      )
+      // Rising heat-distortion shimmer waves above the fire plume
+      for (wave in 0 until 4) {
+        val phase = (timeSec * 2.6f + wave * 0.85f) % 1.0f
+        val wyPx = gy - glowRadius * (0.28f + phase * 0.95f)
+        val halfSpan = glowRadius * (0.22f + phase * 0.18f)
+        val wobble = sin(timeSec * 11f + wave * 2.1f) * 7f
+        val shimmerAlpha = ((1f - phase) * 0.22f).coerceIn(0.02f, 0.24f)
+        val p0 = Offset(gx - halfSpan + wobble, wyPx)
+        val p1 = Offset(gx + wobble * 0.3f, wyPx - 5f * sin(timeSec * 14f + wave))
+        val p2 = Offset(gx + halfSpan - wobble, wyPx)
+        drawLine(Color(0xFFFFCC80).copy(alpha = shimmerAlpha), p0, p1, strokeWidth = 2.2f)
+        drawLine(Color(0xFFFFAB40).copy(alpha = shimmerAlpha * 0.8f), p1, p2, strokeWidth = 2.0f)
+      }
+    }
+  }
   drawIntoCanvas { canvas ->
     val native = canvas.nativeCanvas
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {

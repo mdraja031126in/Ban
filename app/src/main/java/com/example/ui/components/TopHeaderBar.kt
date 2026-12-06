@@ -101,6 +101,9 @@ fun TopHeaderBar(
   liveVoiceStatus: com.example.ai.LiveVoiceStatus = com.example.ai.LiveVoiceStatus.IDLE,
   onToggleLiveVoice: () -> Unit = {},
   onOpenLiveVoicePanel: () -> Unit = {},
+  onOpenSearch: () -> Unit = {},
+  onOpenUserManual: () -> Unit = {},
+  isCloudAuthenticated: Boolean = false,
   isCameraViewActive: Boolean = false,
   isFullscreen: Boolean = false,
   modifier: Modifier = Modifier
@@ -719,6 +722,27 @@ fun TopHeaderBar(
           )
         }
 
+        HeaderCompactIconButton(
+          icon = Icons.Default.Search,
+          contentDescription = "Search Tools & Settings",
+          selected = false,
+          onClick = onOpenSearch,
+          testTag = "btn_universal_search"
+        )
+        HeaderCompactIconButton(
+          icon = Icons.AutoMirrored.Filled.MenuBook,
+          contentDescription = "User Manual",
+          selected = false,
+          onClick = onOpenUserManual,
+          testTag = "btn_user_manual"
+        )
+        HeaderCompactIconButton(
+          icon = Icons.Default.CloudSync,
+          contentDescription = "Cloud Account",
+          selected = isCloudAuthenticated,
+          onClick = onOpenAuth,
+          testTag = "btn_header_auth"
+        )
         HeaderCompactIconButton(
           icon = Icons.Default.Videocam,
           contentDescription = "Toggle Camera View",
